@@ -1,12 +1,13 @@
 # Estudely Tools — development guide
 
-[amanverasia/estudely-tools](https://github.com/amanverasia/estudely-tools) is the public repository. Work on `main` or a branch based on it. The app runs at [tools.esdy.cc](https://tools.esdy.cc/).
+[amanverasia/estudely-tools](https://github.com/amanverasia/estudely-tools) is the public `origin` for development, issues and pull requests. `main` tracks `origin/main`. Base new branches on the public `main`. The app runs at [tools.esdy.cc](https://tools.esdy.cc/).
 
 ## Before editing
 
 1. Run `git status --short --branch` and preserve unrelated changes. Work only in this project. Do not edit or import from sibling projects.
 2. Read [current status](docs/PROGRESS.md), [design decisions](docs/DECISIONS.md) and the relevant section of the [roadmap](todo.md) and [architecture](docs/ARCHITECTURE.md).
-3. Everything in this repository, including commit metadata and CI logs, is public. Use the owner-approved Git identity for this checkout. Keep personal addresses, credentials, local paths, account details, operational records and real documents out of commits and reports. Use only synthetic fixtures.
+3. Treat commits, issues, pull requests, CI logs and artifacts as public. Keep personal addresses, credentials, machine-specific paths, account details, operational records and real documents out of them. Use only synthetic fixtures.
+4. Keep local notes in `docs/private/` and scratch files in `local/`. Check new exclusions with `git check-ignore -v -- <path>`. Never put private files under `public/`: Vite copies that directory into the site even when Git ignores a file.
 
 ## Development
 
@@ -20,6 +21,13 @@ Node ≥22.19, npm, vanilla TypeScript, Vite, Vitest, Biome and Playwright. Use 
 | `npm run verify` | Typecheck, lint, tests, build and asset checks |
 | `npm run e2e` | Build, generate fixtures and run Playwright on local `wrangler dev` |
 | `npm run e2e:stress` | Optional large synthetic files; run after a build |
+
+### Which checks to run
+
+- **Documentation only:** run `git diff --check` and check changed links. If the tool directory, counts or roadmap changed, run `npm test -- src/docs.test.ts`.
+- **Code changes:** run the affected tests while iterating, then `npm run verify`. For browser behaviour, run the relevant Playwright specs, for example `npm run e2e -- e2e/home.spec.ts --project=chromium`. Install browsers once with `npx playwright install`. Leave `PDF_BASE_URL` unset for local runs.
+- **New tools, engine or dependency updates, and releases:** run `npm run verify` and the full `npm run e2e` suite. For changes to file handling, storage or offline use, check the corresponding cases in the [privacy evidence map](docs/PRIVACY.md).
+- **CI:** prefer local checks while iterating. [CI](.github/workflows/ci.yml) runs on pull requests and pushes to `main`. Check existing results before requesting another run; manual dispatch forces the full browser suite.
 
 ## Project rules
 
@@ -39,5 +47,7 @@ Follow [how to add a tool](docs/ARCHITECTURE.md#how-to-add-a-tool). Keep the roa
 
 ## Publishing
 
-- Commit and push only when explicitly requested. Stage explicit paths, never `git add -A`. Review the staged diff. Record `dist-manifest.json` only with a verified release. Push only the requested branch or individual tag; never mirror refs.
+- Commit and push only when explicitly requested. Before committing, verify the checkout uses the owner-approved GitHub no-reply identity. Keep account emails out of tracked instructions.
+- Stage explicit paths, never `git add -A`. Review `git diff --cached` and run `git diff --cached --check`. Record `dist-manifest.json` only with a verified release.
+- Before pushing, check `git remote get-url --push origin` points to `amanverasia/estudely-tools`. Push only the requested branch or individual tag. Keep archival refs and private history local; never use `--mirror`, `--all` or `--tags`. After pushing, verify the upstream and working tree with `git status --short --branch`.
 - Get separate owner approval for a release tag push, any Cloudflare change (including deploy, version upload, rollback, routes, domains, DNS, secrets and resources), or adding a Worker script or binding. Keep `wrangler dev` local. See [release checks](docs/RELEASE.md).

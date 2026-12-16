@@ -12,5 +12,6 @@ Use the [device checklist](DEVICE-TEST.md) to test native Safari, iPhone and iPa
 
 ## Change log
 
+- 2026-12-16 — Updated the [development guide](../AGENTS.md) with public repository conventions, local file handling and verification steps by change type.
 - 2026-12-16 — Started public development in [estudely-tools](https://github.com/amanverasia/estudely-tools). A clean install passed `npm run verify` including 1,371 tests. All 410 built files matched the deployed release manifest by SHA-256.
 - 2026-12-16 — Added editable size requests, Home previews, exact application limits, lower-memory batches, reusable settings, bulk personalisation and scan quality checks.
