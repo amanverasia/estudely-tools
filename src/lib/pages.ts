@@ -2,9 +2,10 @@ import { ValidationError } from './errors'
 
 function digitValue(d: string): number {
   const cp = d.codePointAt(0)!
-  let zero = cp
-  while (/^\p{Nd}$/u.test(String.fromCodePoint(zero - 1)) && cp - zero < 9) zero--
-  return cp - zero
+  // Nd sets run from 0 to 9, but several sets can be adjacent (e.g. mathematical digits).
+  let start = cp
+  while (/^\p{Nd}$/u.test(String.fromCodePoint(start - 1))) start--
+  return (cp - start) % 10
 }
 
 // parsePageList turns "1-3, 5, 8-" into 0-based page indices in the order
@@ -65,8 +66,9 @@ export function formatRange(indices: number[]): string {
   const parts: string[] = []
   let i = 0
   while (i < indices.length) {
+    const step = indices[i + 1] === indices[i]! - 1 ? -1 : 1
     let j = i
-    while (j + 1 < indices.length && indices[j + 1] === indices[j]! + 1) j++
+    while (j + 1 < indices.length && indices[j + 1] === indices[j]! + step) j++
     parts.push(i === j ? `${indices[i]! + 1}` : `${indices[i]! + 1}-${indices[j]! + 1}`)
     i = j + 1
   }

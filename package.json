@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome lint",
     "e2e": "npm run build && node scripts/make-e2e-fixtures.mjs && playwright test",
-    "e2e:stress": "node scripts/make-stress-fixtures.mjs && STRESS=1 playwright test --grep @stress",
+    "e2e:stress": "node scripts/make-e2e-fixtures.mjs && node scripts/make-stress-fixtures.mjs && STRESS=1 playwright test --grep @stress",
     "verify": "npm run typecheck && npm run lint && npm test && npm run build && node scripts/manifest.mjs --check"
   },
   "dependencies": {

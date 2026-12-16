@@ -2,7 +2,7 @@ import {
   TextRenderingMode, beginText, endText, popGraphicsState, pushGraphicsState, setCharacterSqueeze,
   setFontAndSize, setTextMatrix, setTextRenderingMode, showText, type PDFName, type PDFOperator, type PDFPage,
 } from 'pdf-lib'
-import { loadPdf } from './pdf-ops'
+import { loadPdf, preparePageForDrawing } from './pdf-ops'
 import { effectiveBox, toUserSpace, visualSize, type Box } from './geometry'
 import { ValidationError } from './errors'
 import { ocrFont } from './pdf-ocr-font'
@@ -79,6 +79,7 @@ export async function addTextLayer(input: Uint8Array, pages: OcrPage[]): Promise
     // key makes pdf-lib normalise the page, which wraps its content in q/Q).
     if (!p.lines.some(l => l.words.some(w => encodableText(w.text)))) continue
     font ??= ocrFont(doc.context)
+    preparePageForDrawing(page)
     const key = page.node.newFontDictionaryKey(FONT_KEY)
     const body = p.lines.flatMap(l => lineOperators(font!, key, l, sx, sy, vh, box, rot))
     if (!body.length) continue

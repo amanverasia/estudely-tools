@@ -4,7 +4,9 @@ The [live app](https://tools.esdy.cc/) has **128 tools**, including 45 PDF tools
 
 ## Verification
 
-The 128-tool release passed 1,371 unit tests, 1,609 local Playwright checks with two expected skips, 33 stress checks and 192 live Chromium checks. See [browser results](TOOLS.md#browser-results) and [batch measurements](features/batchMemory.md). Peak memory is unmeasured for this build.
+**Local audit build (2026-12-16).** On Linux, `npm run verify` passed typechecking, lint, all 1,486 tests in 131 files, the build and the offline inventory and asset checks (407 files, 25.6 MiB total). The [full Playwright run](TOOLS.md#browser-results) passed 1,684 checks with two expected skips and no failures or flaky tests. All 33 [stress checks](features/batchMemory.md#stress-run-2026-12-16) passed with both fixture directories initially absent.
+
+**Published version 5.** The 128-tool release passed 1,371 unit tests, 1,609 local Playwright checks with two expected skips, 33 stress checks and 192 live Chromium checks. See [browser results](TOOLS.md#browser-results). Peak memory was unmeasured for that release.
 
 ## Open checks
 
@@ -12,6 +14,12 @@ Use the [device checklist](DEVICE-TEST.md) to test native Safari, iPhone and iPa
 
 ## Change log
 
+- 2026-12-16 — Addressed audit reports #1–#50 locally:
+  - Protected drafts and downloads on Back, Forward and failed file replacements. Fixed text handoffs, retry after a failed worker load, keyboard focus and external drops. File and page moves now reuse existing rows.
+  - Fixed PDF blank detection, layout, booklet backs, page-local edits, choice values and widget visibility. Copies omit file attachments and prune unused images when their use can be determined. [Fidelity limits](TOOLS.md#documents-and-fidelity) still apply.
+  - Hardened [offline updates](features/offline.md) against incomplete assets, stale headers, eviction and storage errors. Added cleanup retries and release checks. Removed two unused PDF.js scripting assets (475,337 bytes).
+  - Preserved numeric text in CSV conversion and sorting, rejected ambiguous records and invalid UTF-8, and fixed chart selection and statistics. Corrected Unicode page ranges, long download names, audio admission, signature contrast, print placement and screenshot previews.
+  - Checked image counts before reading batches, reused JPEG work and bounded PDF previews before export. Added regressions for the password handoff and made the standalone stress command generate both fixture sets.
 - 2026-12-16 — Updated the [development guide](../AGENTS.md) with public repository conventions, local file handling and verification steps by change type.
 - 2026-12-16 — Started public development in [estudely-tools](https://github.com/amanverasia/estudely-tools). A clean install passed `npm run verify` including 1,371 tests. All 410 built files matched the deployed release manifest by SHA-256.
 - 2026-12-16 — Added editable size requests, Home previews, exact application limits, lower-memory batches, reusable settings, bulk personalisation and scan quality checks.

@@ -25,10 +25,10 @@ Deployment, rollback, changes to hosting and publishing a release tag each requi
 
 ## Offline updates
 
-`npm run build` embeds the app-file inventory in `dist/sw.js`. A bare `vite build` is insufficient. The manifest check validates the inventory against the built assets. Keep `robots.txt` outside the list because the hosting provider can change its bytes.
+`npm run build` embeds the app-file inventory in `dist/sw.js`. A bare `vite build` is insufficient. The manifest check validates the inventory against the built assets, including collection and engine assignments, OCR probes, sizes and the header-policy fingerprint. Changing `_headers` requires a new offline copy even when the asset bodies are identical. Keep `robots.txt` outside the list because the hosting provider can change its bytes.
 
 Test both an upgrade and a fresh save. Try a full copy, selected collections and the separately chosen model. Close all app tabs before checking the new version offline. An unsuccessful save must preserve the previous complete copy. See [offline behaviour](features/offline.md).
 
 ### Offline copy kill switch
 
-For an emergency offline reset, a temporary replacement for `public/sw.js` must carry the `__PDF_ESDY_KILL_SWITCH__` marker recognised by the manifest checker. It must activate promptly, delete only `pdf-esdy-offline-` caches, unregister itself and reload clients from the network. Test locally with a previously saved copy before seeking approval. Allow time for infrequent visitors to reconnect before restoring the normal worker in a subsequent verified release.
+For an emergency offline reset, a temporary replacement for `public/sw.js` must carry the `__PDF_ESDY_KILL_SWITCH__` marker and omit the normal `__PRECACHE__` placeholder. The build preserves that replacement verbatim. It must activate promptly, delete only `pdf-esdy-offline-` caches, unregister itself and reload clients from the network. Test locally with a previously saved copy before seeking approval. Allow time for infrequent visitors to reconnect before restoring the normal worker in a subsequent verified release.

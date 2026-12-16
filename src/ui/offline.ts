@@ -3,7 +3,7 @@ import { collections } from '../i18n/directory'
 import { formatBytes } from '../lib/bytes'
 import {
   COLLECTIONS, enableOffline, type Engine, estimate, FULL, LANGUAGES, type OfflineState,
-  offlineSizes, offlineState, PARTS, type Part, removeOffline, type SizeRow, watchUpdates,
+  offlineSizes, offlineState, PARTS, type Part, removeOffline, sameSelection, type SizeRow, watchUpdates,
 } from '../offline'
 import { parseRoute } from '../router'
 import { categories, family, inCategory, itemById } from '../tools/catalog'
@@ -40,6 +40,9 @@ function words(lang: string) {
     interrupted: t('Changes weren’t saved. Your previous offline copy is still available. Check your connection and free space, then try again.',
       'बदलाव नहीं सहेजे गए। पिछली ऑफ़लाइन प्रति उपलब्ध है। कनेक्शन और खाली जगह जाँचकर फिर कोशिश करें।',
       'ફેરફારો સચવાયા નથી. અગાઉની ઑફલાઇન નકલ ઉપલબ્ધ છે. કનેક્શન અને ખાલી જગ્યા તપાસીને ફરી પ્રયાસ કરો.'),
+    cleanupPending: t('Your saved selection is available offline. Some unused app files couldn’t be removed. Retry cleanup to free space.',
+      'आपका सहेजा हुआ चयन ऑफ़लाइन उपलब्ध है। ऐप की कुछ अनावश्यक फ़ाइलें नहीं हट सकीं। जगह खाली करने के लिए फिर सफ़ाई करें।',
+      'તમારી સાચવેલી પસંદગી ઑફલાઇન ઉપલબ્ધ છે. ઍપની કેટલીક બિનજરૂરી ફાઇલો દૂર થઈ નથી. જગ્યા ખાલી કરવા ફરી સફાઈ કરો.'),
     updateInstalling: t('Available offline. A newer version is being saved in the background. The current copy keeps working.',
       'ऑफ़लाइन उपलब्ध है। नया संस्करण सहेजा जा रहा है। मौजूदा प्रति चलती रहेगी।',
       'ઑફલાઇન ઉપલબ્ધ છે. નવું સંસ્કરણ સચવાઈ રહ્યું છે. હાલની નકલ કામ કરતી રહેશે.'),
@@ -52,6 +55,12 @@ function words(lang: string) {
     missing: t('Some or all saved files are gone. Browsers can remove them when space runs low. Check your selection and save again, or remove the copy.',
       'कुछ या सभी सहेजी गई फ़ाइलें नहीं हैं। जगह कम होने पर ब्राउज़र इन्हें हटा सकता है। चयन जाँचकर फिर सहेजें या प्रति हटाएँ।',
       'કેટલીક કે બધી સાચવેલી ફાઇલો જતી રહી છે. જગ્યા ઓછી હોય ત્યારે બ્રાઉઝર તેને કાઢી શકે છે. પસંદગી તપાસીને ફરી સાચવો અથવા નકલ કાઢો.'),
+    missingInstalling: t('Some or all saved files are gone. Wait for the update to finish, then close all tabs of this app and reopen it online. Check your selection and save again if needed.',
+      'कुछ या सभी सहेजी गई फ़ाइलें नहीं हैं। अपडेट पूरा होने पर ऐप के सभी टैब बंद करके ऑनलाइन फिर खोलें। चयन जाँचें और ज़रूरत हो तो फिर सहेजें।',
+      'કેટલીક કે બધી સાચવેલી ફાઇલો જતી રહી છે. અપડેટ પૂરું થાય ત્યારે ઍપના બધા ટૅબ બંધ કરીને ફરી ઑનલાઇન ખોલો. પસંદગી તપાસો અને જરૂર હોય તો ફરી સાચવો.'),
+    missingWaiting: t('Some or all saved files are gone. Close all tabs of this app and reopen it online to finish the update. Check your selection and save again if needed.',
+      'कुछ या सभी सहेजी गई फ़ाइलें नहीं हैं। अपडेट पूरा करने के लिए ऐप के सभी टैब बंद करके ऑनलाइन फिर खोलें। चयन जाँचें और ज़रूरत हो तो फिर सहेजें।',
+      'કેટલીક કે બધી સાચવેલી ફાઇલો જતી રહી છે. અપડેટ પૂરું કરવા ઍપના બધા ટૅબ બંધ કરીને ફરી ઑનલાઇન ખોલો. પસંદગી તપાસો અને જરૂર હોય તો ફરી સાચવો.'),
     removed: t('Offline copy removed.', 'ऑफ़लाइन प्रति हटा दी गई।', 'ઑફલાઇન નકલ કાઢી નાખી છે.'),
     removeFailed: t('Couldn’t remove the offline copy. Please try again.', 'ऑफ़लाइन प्रति नहीं हटी। फिर कोशिश करें।', 'ઑફલાઇન નકલ નીકળી નથી. ફરી પ્રયાસ કરો.'),
     unavailable: t('This tool isn’t saved offline. Reconnect and add', 'यह टूल ऑफ़लाइन नहीं है। ऑनलाइन होकर जोड़ें', 'આ ટૂલ ઑફલાઇન નથી. ફરી જોડાઈને ઉમેરો'),
@@ -61,6 +70,7 @@ function words(lang: string) {
     make: t('Make available offline', 'ऑफ़लाइन उपलब्ध कराएँ', 'ઑફલાઇન ઉપલબ્ધ કરો'),
     again: t('Save the offline copy again', 'ऑफ़लाइन प्रति फिर सहेजें', 'ઑફલાઇન નકલ ફરી સાચવો'),
     change: t('Save changes', 'बदलाव सहेजें', 'ફેરફારો સાચવો'),
+    retryCleanup: t('Retry cleanup', 'फिर सफ़ाई करें', 'ફરી સફાઈ કરો'),
     remove: t('Remove offline copy', 'ऑफ़लाइन प्रति हटाएँ', 'ઑફલાઇન નકલ કાઢો'),
     manage: t('Choose collections and languages', 'समूह और भाषाएँ चुनें', 'સમૂહો અને ભાષાઓ પસંદ કરો'),
     progress: t('Offline copy progress', 'ऑफ़लाइन प्रति की प्रगति', 'ઑફલાઇન નકલની પ્રગતિ'),
@@ -222,22 +232,23 @@ export function offlineControl(): { el: HTMLElement; dispose(): void } {
     const locked = busy || s.kind === 'downloading' || saved?.update === 'waiting' || saved?.update === 'installing'
     const unavailable = s.kind === 'unsupported'
     const update = saved?.update
-    const changed = PARTS.some(p => !!saved?.parts?.includes(p) !== selected.includes(p))
-    make.textContent = s.kind === 'missing' ? w.again : s.kind === 'ready' ? w.change : w.make
-    make.hidden = unavailable || s.kind === 'downloading' || (s.kind === 'ready' && !panel)
-    make.disabled = locked || !COLLECTIONS.some(p => selected.includes(p)) || (s.kind === 'ready' && !changed && !s.interrupted)
+    const changed = !sameSelection(savedParts, selected)
+    const cleanup = s.kind === 'ready' && s.cleanupPending && !changed
+    make.textContent = cleanup ? w.retryCleanup : s.kind === 'missing' ? w.again : s.kind === 'ready' ? w.change : w.make
+    make.hidden = unavailable || s.kind === 'downloading' || (s.kind === 'ready' && !panel && !cleanup)
+    make.disabled = unavailable || locked || !COLLECTIONS.some(p => selected.includes(p)) || (s.kind === 'ready' && !changed && !cleanup && !s.interrupted)
     remove.textContent = w.remove
     remove.hidden = !saved && s.kind !== 'downloading' && !(s.kind === 'off' && s.orphaned)
     remove.disabled = busy || s.kind === 'downloading'
     manage.textContent = w.manage
     manage.hidden = unavailable
-    total.textContent = !saved && rows.length && !make.hidden ? `${w.full} · ${formatBytes(estimate(rows, FULL).total)}` : ''
+    total.textContent = !savedParts.length && rows.length && !make.hidden ? `${w.full} · ${formatBytes(estimate(rows, FULL).total)}` : ''
     bar.hidden = s.kind !== 'downloading'
     bar.setAttribute('aria-label', w.progress)
     el.dataset.offline = s.kind
     if (update) el.dataset.update = update
     else delete el.dataset.update
-    const error = removeFailed || s.kind === 'error' || s.kind === 'missing' || saved?.interrupted || update === 'failed'
+    const error = removeFailed || s.kind === 'error' || s.kind === 'missing' || saved?.interrupted || saved?.cleanupPending || update === 'failed'
     text.dataset.state = error ? 'error' : s.kind === 'ready' ? 'done' : s.kind === 'downloading' ? 'busy' : 'idle'
     let msg: string
     if (s.kind === 'downloading') {
@@ -248,10 +259,15 @@ export function offlineControl(): { el: HTMLElement; dispose(): void } {
     } else {
       const hint = s.kind === 'ready' ? toolStatus(w, tool, s.parts) : ''
       const needs = hint.startsWith(w.unavailable)
-      msg = removeFailed ? w.removeFailed : removed && s.kind === 'off' ? w.removed
-        : s.kind === 'ready' && s.interrupted ? w.interrupted
-          : update === 'waiting' ? w.updateWaiting : update === 'installing' ? w.updateInstalling
-            : update === 'failed' && s.kind === 'ready' ? w.updateFailed : needs ? '' : w[s.kind]
+      if (removeFailed) msg = w.removeFailed
+      else if (removed && s.kind === 'off') msg = w.removed
+      else if (s.kind === 'missing') msg = update === 'waiting' ? w.missingWaiting : update === 'installing' ? w.missingInstalling : w.missing
+      else if (update === 'waiting') msg = w.updateWaiting
+      else if (update === 'installing') msg = w.updateInstalling
+      else if (saved?.interrupted) msg = w.interrupted
+      else if (saved?.cleanupPending) msg = w.cleanupPending
+      else if (update === 'failed') msg = w.updateFailed
+      else msg = needs ? '' : w[s.kind]
       if (hint) msg = `${msg} ${hint}`.trim()
       if (needs) text.dataset.state = 'error'
     }
@@ -272,10 +288,13 @@ export function offlineControl(): { el: HTMLElement; dispose(): void } {
       return
     }
     state = s
+    if (s.kind === 'unsupported') updates?.dispose()
     if (s.kind === 'ready' || s.kind === 'missing') {
       if (s.rows) rows = s.rows
       savedParts = s.parts ?? []
-      if (!edited) selected = savedParts.length ? [...savedParts] : [...FULL]
+      // Never preselect collections in the picker after losing the record.
+      // Compact pages still offer their explicit full-app shortcut.
+      if (!edited) selected = savedParts.length || panel ? [...savedParts] : [...FULL]
     } else if (s.kind === 'off') {
       savedParts = []
       rows = rows.map(row => ({ ...row, saved: false }))
@@ -296,10 +315,11 @@ export function offlineControl(): { el: HTMLElement; dispose(): void } {
     if (busy || make.disabled) return
     generation++
     busy = true; removed = false; removeFailed = false
-    const intent = state?.kind === 'ready' || state?.kind === 'missing' ? 'edit' : 'create'
-    const result = await enableOffline(s => { if (s.kind === 'downloading') show(s) }, selected, intent)
+    const intent = state?.kind === 'ready' && state.cleanupPending && sameSelection(savedParts, selected) ? 'cleanup'
+      : state?.kind === 'ready' || state?.kind === 'missing' ? 'edit' : 'create'
+    const result = await enableOffline(s => { if (s.kind === 'downloading') show(s) }, selected, intent, updates?.observe)
     busy = false
-    if (result.kind === 'ready' && !result.interrupted) edited = false
+    if (result.kind === 'ready' && (intent === 'cleanup' || sameSelection(selected, result.parts))) edited = false
     show(result)
   })
   remove.addEventListener('click', async () => {
@@ -308,6 +328,7 @@ export function offlineControl(): { el: HTMLElement; dispose(): void } {
     busy = true; render()
     try {
       await removeOffline()
+      updates?.observe()
       edited = false; removed = true; removeFailed = false
       state = { kind: 'off' }
     } catch { removeFailed = true }
@@ -317,11 +338,13 @@ export function offlineControl(): { el: HTMLElement; dispose(): void } {
   const refresh = () => {
     if (busy || disposed) return
     const mine = ++generation
-    void offlineState().then(s => { if (!busy && generation === mine) show(s) })
+    const current = () => !busy && !disposed && generation === mine
+    void offlineState(reg => { if (current()) updates?.observe(reg) }).then(s => { if (current()) show(s) })
   }
   const observer = new MutationObserver(() => { w = words(document.documentElement.lang); render() })
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
-  const stop = watchUpdates(refresh)
-  refresh()
-  return { el, dispose() { disposed = true; stop(); observer.disconnect() } }
+  const updates = watchUpdates(refresh)
+  if (updates) refresh()
+  else show({ kind: 'unsupported' })
+  return { el, dispose() { disposed = true; updates?.dispose(); observer.disconnect() } }
 }

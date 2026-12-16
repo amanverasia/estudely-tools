@@ -17,7 +17,7 @@ Corrections start from the original to avoid repeatedly encoding a copy. Page se
 
 ## Exam application kit · `#/exam-pack`
 
-The first two images are the photo and signature. Other images and PDFs become one certificates PDF in selection order. Use the file list to move them. The defaults are JPEG at 413 × 531 px and 20–50 KB, JPEG at 300 × 100 px and 10–20 KB, and an optional certificates PDF with a 500 KB maximum.
+The first two images are the photo and signature. Other images and PDFs become one certificates PDF in selection order. Use the file list to move them. The kit checks for at most 300 certificate images before reading them, including on recheck. PDFs do not count toward this image limit. The defaults are JPEG at 413 × 531 px and 20–50 KB, JPEG at 300 × 100 px and 10–20 KB, and an optional certificates PDF with a 500 KB maximum.
 
 Enter the settings directly, or paste labelled instructions and choose **Preview requirements**:
 

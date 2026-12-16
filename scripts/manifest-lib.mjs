@@ -1,7 +1,9 @@
 // Pure checks for the Workers Static Assets free-plan limits and the
 // no-remote-code rule. scripts/manifest.mjs is the thin CLI around this;
 // src/manifest.test.ts exercises checkFiles() with fake file lists.
-import { readPrecache } from './precache-lib.mjs'
+import { offlineParts, sizeTable } from './precache-graph.mjs'
+import { assetInfo, isKillSwitch, precacheList, precacheUrl, readPrecache } from './precache-lib.mjs'
+export { KILL_SWITCH } from './precache-lib.mjs'
 
 export const MAX_FILES = 20_000
 export const MAX_BYTES = 25 * 1024 * 1024
@@ -73,32 +75,64 @@ export function checkFiles(files, readText) {
   return errors
 }
 
-// A sw.js that only switches the offline copy off (docs/RELEASE.md, "Offline
-// copy kill switch") carries this marker and no list.
-export const KILL_SWITCH = '__PDF_ESDY_KILL_SWITCH__'
+const engines = new Set(['writer', 'renderer', 'qpdf', 'ocr'])
+const hashPrefix = value => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value)
+// These are the entry paths that sw.js needs even for a one-collection copy.
+const shell = /^\/(?:theme-init\.js|offline-sizes\.json|assets\/index-[^/]+\.(?:js|css))?$/
 
 /**
- * The offline copy's service worker must carry a real precache list that
- * names only files present in dist/. A missing or empty list makes every
- * install fail, which silently pins offline users to the old version.
+ * Validate both the worker's runtime schema and its coverage of the final
+ * build. The Vite graph is gone at this point; check the selection metadata
+ * against the version and public size table, and all hashes against disk.
  * @param {string | null} swSource dist/sw.js, or null when it does not exist
- * @param {Set<string>} paths every file path under dist/
+ * @param {{ path: string, bytes: number, sha256: string, decodedSha?: string }[]} files
  * @returns {string[]} error messages
  */
-export function checkServiceWorker(swSource, paths) {
+export function checkServiceWorker(swSource, files) {
   if (swSource === null) return ['dist/sw.js is missing (the offline copy would 404)']
-  if (swSource.includes(KILL_SWITCH)) return []
+  if (isKillSwitch(swSource)) return []
   const list = readPrecache(swSource)
   if (list === undefined) return ['dist/sw.js has no readable precache list (placeholder missing or broken)']
   if (list === null) return ['dist/sw.js has an empty precache list: scripts/precache.mjs did not run after vite build']
+  if (!Array.isArray(list.entries) || !list.entries.length) return ['dist/sw.js precache list has no entries']
   const errors = []
-  if (!/^[0-9a-f]{16}$/.test(String(list.version))) errors.push('dist/sw.js precache list has no valid version')
-  if (!Array.isArray(list.entries) || list.entries.length === 0) return [...errors, 'dist/sw.js precache list has no entries']
-  if (!list.entries.some(e => e.url === '/')) errors.push('dist/sw.js precache list does not include "/" (index.html)')
+  const listed = new Map()
   for (const e of list.entries) {
-    const path = e.url === '/' ? 'index.html' : String(e.url).replace(/^\//, '')
-    if (!paths.has(path)) errors.push(`dist/sw.js lists ${e.url}, which is not in dist/`)
-    if (!/^[0-9a-f]{16}$/.test(String(e.sha))) errors.push(`dist/sw.js entry ${e.url} has no content hash`)
+    if (typeof e?.url !== 'string') { errors.push('dist/sw.js has an entry without a URL'); continue }
+    if (listed.has(e.url)) errors.push(`dist/sw.js lists duplicate URL ${e.url}`)
+    listed.set(e.url, e)
+    if (!Array.isArray(e.groups) || e.groups.some(g => !offlineParts.has(g)) || new Set(e.groups).size !== e.groups.length) {
+      errors.push(`dist/sw.js entry ${e.url} has invalid groups`)
+    } else if (e.groups.length && shell.test(e.url)) {
+      errors.push(`dist/sw.js entry ${e.url} must be in the shared shell`)
+    }
+    if (e.engine !== undefined && !engines.has(e.engine)) errors.push(`dist/sw.js entry ${e.url} has an invalid engine`)
+  }
+  if (!listed.has('/')) errors.push('dist/sw.js precache list does not include "/" (index.html)')
+  const expected = precacheList(files.map(file => {
+    const entry = listed.get(precacheUrl(file.path))
+    return { ...file, groups: entry?.groups, engine: entry?.engine }
+  }))
+  if (JSON.stringify(list.probes) !== JSON.stringify(expected.probes)) errors.push('dist/sw.js has missing or invalid OCR probes')
+  if (list.policy !== expected.policy) errors.push('dist/sw.js response policy does not match _headers')
+  if (list.version !== expected.version) errors.push('dist/sw.js precache version does not match the build')
+  for (const entry of expected.entries) {
+    const { url } = entry
+    const actual = listed.get(url)
+    if (!actual) { errors.push(`dist/sw.js is missing required entry ${url}`); continue }
+    listed.delete(url)
+    if (actual.bytes !== entry.bytes) errors.push(`dist/sw.js entry ${url} has the wrong byte count`)
+    if (!hashPrefix(actual.sha) || actual.sha !== entry.sha) errors.push(`dist/sw.js entry ${url} has an invalid content hash`)
+    if (actual.core !== entry.core) errors.push(`dist/sw.js entry ${url} has the wrong OCR core`)
+    if (actual.decodedSha !== entry.decodedSha || (url.endsWith('.traineddata.gz') && !hashPrefix(actual.decodedSha))) {
+      errors.push(`dist/sw.js entry ${url} has an invalid decoded hash`)
+    }
+  }
+  for (const url of listed.keys()) errors.push(`dist/sw.js lists ${url}, which is not an eligible dist/ asset`)
+  const sizes = files.find(f => f.path === 'offline-sizes.json')
+  if (!errors.length && sizes) {
+    const table = sizeTable(expected.entries.filter(e => e.url !== '/offline-sizes.json'))
+    if (assetInfo(sizes.path, Buffer.from(table)).sha256 !== sizes.sha256) errors.push('dist/sw.js selections do not match offline-sizes.json')
   }
   return errors
 }

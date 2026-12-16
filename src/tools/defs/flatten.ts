@@ -2,8 +2,7 @@ import { h } from '../../dom'
 import { outName } from '../../lib/names'
 import type { ToolDef } from '../types'
 
-// Turns every AcroForm field into fixed page content (pdf-lib flatten):
-// the values stay visible but can no longer be edited or filled in.
+// Flatten the on-screen appearance of AcroForm widgets.
 
 type Opts = Record<string, never>
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -12,7 +11,7 @@ const def: ToolDef<Opts> = {
   form() {
     return {
       el: h('div', {},
-        h('p', { class: 'hint' }, 'Each form field becomes fixed page content: the values stay visible, but the fields can no longer be filled in or edited. Dynamic (XFA) forms cannot be flattened here.')),
+        h('p', { class: 'hint' }, 'Visible fields become fixed page content. Hidden and print-only fields are omitted. The fields can no longer be filled in or edited. Dynamic (XFA) forms cannot be flattened here.')),
       read: () => ({}),
     }
   },

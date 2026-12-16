@@ -33,6 +33,45 @@ test.beforeEach(async ({ page, baseURL }) => {
 })
 test.afterEach(async ({ page }) => { await checks.get(page)?.() })
 
+test('JSON Validate rejects malformed UTF-8 but preserves valid accents and literal replacement characters', async ({ page }) => {
+  await openTool(page, 'json-workbench')
+  await choose(page, 'Action', 'Validate')
+  const picker = page.locator('.drop input')
+  const file = { name: `${LEAK_MARKER}.json`, mimeType: 'application/json' }
+  await picker.setInputFiles({ ...file, buffer: Buffer.from('{"name":"café"}', 'latin1') })
+  await expect(status(page)).toContainText(/UTF-8.*Text encoding/)
+  await expect(status(page)).not.toContainText(LEAK_MARKER)
+  await expect(input(page)).toHaveValue('')
+  await expect(page.locator('.files li, .results')).toHaveCount(0)
+  const json = '{"name":"café","literal":"\uFFFD"}'
+  await picker.setInputFiles({ ...file, buffer: Buffer.from(`\uFEFF${json}`) })
+  await expect(input(page)).toHaveValue(json)
+  expect(readFileSync((await runAndDownload(page)).path, 'utf8')).toBe(json)
+})
+
+test('CSV editor rejects a non-UTF-8 Home handoff and accepts the original after explicit conversion', async ({ page }) => {
+  const csv = 'name,n\ncafé,1'
+  const file = { name: `${LEAK_MARKER}.csv`, mimeType: 'text/csv', buffer: Buffer.from(csv, 'latin1') }
+  await page.goto('/')
+  await page.locator('.drop input').setInputFiles(file)
+  await page.locator('.suggest a[href="#/csv-editor"]').click()
+  await expect(status(page)).toContainText(/UTF-8.*Text encoding/)
+  await expect(status(page)).not.toContainText(LEAK_MARKER)
+  await expect(input(page)).toHaveValue('')
+  await expect(page.locator('.files li, .results')).toHaveCount(0)
+  await openTool(page, 'encoding')
+  await page.locator('.drop input').setInputFiles(file)
+  await expect(page.getByLabel('UTF-8 or BOM', { exact: true })).toBeChecked()
+  await run(page)
+  await expect(status(page)).toContainText('could not be decoded')
+  await choose(page, 'Read from', 'Windows-1252')
+  await run(page)
+  await expect(output(page)).toHaveValue(csv)
+  await useResult(page, 'csv-editor')
+  await expect(page.getByLabel('Row 1, column 1')).toHaveValue('café')
+  expect(readFileSync((await runAndDownload(page)).path, 'utf8')).toBe('"name","n"\r\n"café","1"\r\n')
+})
+
 test('CSV editor: edit a ragged TSV by keyboard, undo, download and continue to statistics @mobile', async ({ page }) => {
   await openTool(page, 'csv-editor')
   const tsv = `Name\tTotal\tNote\r\n${LEAK_MARKER}\t-2\t"old\r\nnote"\r\nB\t8\t=1\r\n\r\nC\t4\r\n`
@@ -126,6 +165,48 @@ test('JSON workbench: private syntax errors, keyboard tree and lossless minify, 
   await run(page)
   await expect(output(page)).toHaveValue('  false  ')
   await expect(tree).toContainText('false')
+})
+
+test('CSV ↔ JSON keeps exact numbers from Home and blocks duplicate keys after editing', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Paste text' }).click()
+  await page.getByLabel('Paste text').fill('[{"amount":1234567890123456.78,"tiny":1e-400,"change":-0}]')
+  await page.locator('.suggest a[href="#/csv-json"]').click()
+  await expect(page.getByLabel('JSON to CSV')).toBeChecked()
+  expect(readFileSync((await runAndDownload(page)).path, 'utf8')).toBe(
+    `"amount","tiny","change"\r\n"1234567890123456.78","1e-400","'-0"\r\n`)
+  await input(page).fill(`[{"count":"${LEAK_MARKER}","\\u0063ount":2}]`)
+  await run(page)
+  await expect(status(page)).toContainText('Repeated keys')
+  await expect(status(page)).not.toContainText(LEAK_MARKER)
+  await expect(page.locator('.results')).toHaveCount(0)
+})
+
+test('Clean CSV sorts exact integers and statistics refuses to round them or count underflow as zero', async ({ page }) => {
+  await openTool(page, 'clean-csv')
+  await input(page).fill('amount\n9007199254740993\n9007199254740992\n2')
+  await choose(page, 'Sort rows', 'Ascending')
+  const file = await runAndDownload(page)
+  await expect(page.locator('.table-preview td')).toHaveText(['2', '9007199254740992', '9007199254740993'])
+  expect(readFileSync(file.path, 'utf8')).toBe('"amount"\r\n"2"\r\n"9007199254740992"\r\n"9007199254740993"\r\n')
+  await useResult(page, 'stats')
+  await run(page)
+  await expect(status(page)).toContainText('precision')
+  await expect(page.locator('.results')).toHaveCount(0)
+  await input(page).fill('amount\n1e-400\n0')
+  await run(page)
+  await expect(status(page)).toContainText('precision')
+  await expect(page.locator('.results')).toHaveCount(0)
+})
+
+test('Automatic chart values prefer the numeric column after the chosen labels', async ({ page }) => {
+  await openTool(page, 'chart')
+  await input(page).fill('ID,Region,Score\n101,North,7\n102,South,9')
+  await page.getByLabel('Label column').fill('Region')
+  await run(page)
+  await page.getByText('Chart data', { exact: true }).click()
+  await expect(page.locator('.table-preview th')).toHaveText(['Label', 'Score'])
+  await expect(page.locator('.table-preview td')).toHaveText(['North', '7', 'South', '9'])
 })
 
 test('CSV ↔ JSON: hand off only flat JSON records, then edit and chart the converted CSV', async ({ page }) => {

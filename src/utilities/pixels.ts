@@ -1,7 +1,8 @@
 import { h } from '../dom'
+import { withBatchRenderer } from '../lib/batch-render'
 import { ValidationError, userMessage } from '../lib/errors'
 import { numberField } from '../ui/fields'
-import { portalReport } from './portal-limits'
+import { portalReport, type SizeRule } from './portal-limits'
 import type { Editor } from './types'
 
 export type Format = 'jpeg' | 'png' | 'webp'
@@ -142,17 +143,26 @@ interface PreviewFrame {
   clear(): void
 }
 
+type Rendered = { blob: Blob; caption: string }
+type Render = (src: ImageBitmap, signal: AbortSignal, rule?: SizeRule) => Promise<Rendered>
+
+export function livePreview(editor: Editor, render: Render, frame?: PreviewFrame) {
+  return imageSession(editor, render, frame).selection
+}
+
 // Only the latest selected photo and settings may paint the preview. An
 // interactive frame moves a thumbnail immediately; overlay the real encoding
 // and report its size after the same single-flight debounce as other tools.
-export function livePreview(editor: Editor, render: (src: ImageBitmap, signal: AbortSignal) => Promise<{ blob: Blob; caption: string }>, frame?: PreviewFrame) {
+export function imageSession(editor: Editor, render: Render, frame?: PreviewFrame, limits?: () => SizeRule) {
   const host = frame?.caption ?? h('div', { class: 'preview-holder' })
   if (!frame) editor.options.append(host)
-  let file: File | undefined, active: AbortController | undefined, running = false
+  let file: File | undefined, active: AbortController | undefined, running = false, queued = false
+  let search: { rule: SizeRule; result: Promise<Rendered> } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let image: HTMLImageElement | undefined
   function clear() {
     active?.abort(); clearTimeout(timer)
+    active = undefined; search = undefined; queued = false
     if (image) { image.remove(); URL.revokeObjectURL(image.src); image = undefined }
     host.replaceChildren()
   }
@@ -164,35 +174,69 @@ export function livePreview(editor: Editor, render: (src: ImageBitmap, signal: A
       if (frame.stage.hidden) { host.textContent = 'Check the values to preview your crop.'; return }
       frame.update()
     }
-    if (!running) timer = setTimeout(paint, 220)
+    if (running) queued = true
+    else timer = setTimeout(paint, 220)
+  }
+  function convert(source: File, signal: AbortSignal, rule?: SizeRule, preview = false) {
+    const work = async () => {
+      const src = await bitmap(source, signal)
+      try {
+        signal.throwIfAborted()
+        if (preview) frame?.update(src)
+        const result = await render(src, signal, rule)
+        return { ...result, width: src.width, height: src.height }
+      } finally { src.close() }
+    }
+    // Native JPEG work may finish after Cancel or Clear. Let it release
+    // its pixels before starting the next search, even on a new form.
+    return rule ? withBatchRenderer(signal, work) : work()
   }
   async function paint() {
     if (!file) return
     running = true
-    active = new AbortController()
-    const { signal } = active
-    let src: ImageBitmap | undefined
+    const job = active = new AbortController()
     try {
-      src = await bitmap(file, signal)
-      if (signal.aborted) return
-      frame?.update(src)
-      const { blob, caption } = await render(src, signal)
-      if (signal.aborted) return
+      const rule = limits?.()
+      const result = convert(file, job.signal, rule, true)
+      if (rule) search = { rule, result }
+      const { blob, caption, width, height } = await result
+      if (active !== job) return
       image = h('img', { alt: 'First image with these settings', src: URL.createObjectURL(blob), draggable: 'false' })
-      const text = `First image · ${src.width} × ${src.height} px · ${file.size} bytes → ${caption}`
+      const text = `First image · ${width} × ${height} px · ${file.size} bytes → ${caption}`
       if (frame) { frame.stage.append(image); host.textContent = text }
       else host.append(h('figure', { class: 'preview' }, image, h('figcaption', {}, text)))
-    } catch (e) { if (!signal.aborted) host.append(hint(userMessage(e))) }
-    finally {
-      src?.close(); running = false
-      if (signal.aborted) refresh()
+    } catch (e) {
+      if (active === job) { search = undefined; host.append(hint(userMessage(e))) }
+    } finally {
+      running = false
+      if (queued) refresh()
     }
   }
   editor.options.addEventListener('input', refresh, { signal: editor.signal })
   editor.signal.addEventListener('abort', () => { file = undefined; clear(); frame?.clear() }, { once: true })
-  return (files: File[]) => {
+  function selection(files: File[]) {
     if (frame && file === files[0]) return
     if (file) frame?.clear()
     file = files[0]; refresh()
   }
+  async function exportImage(source: File, signal: AbortSignal) {
+    const rule = limits?.()
+    if (!rule) return convert(source, signal)
+    // Run owns a matching search, whether still encoding or already shown.
+    // Detach it before clearing the debounce, preview URL and stale work.
+    const job = active, candidate = search
+    if (job && candidate && source === file && rule.minKB === candidate.rule.minKB &&
+      rule.maxKB === candidate.rule.maxKB && rule.unit === candidate.rule.unit && rule.strictMax === candidate.rule.strictMax) {
+      active = undefined
+      clear()
+      const stop = () => job.abort()
+      if (signal.aborted) stop()
+      else signal.addEventListener('abort', stop, { once: true })
+      try { return await candidate.result }
+      finally { signal.removeEventListener('abort', stop) }
+    }
+    clear()
+    return convert(source, signal, rule)
+  }
+  return { selection, exportImage }
 }

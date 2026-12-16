@@ -1,5 +1,5 @@
 import { PDFName, PDFNumber, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
-import { loadPdf } from './pdf-ops'
+import { drawingPages, loadPdf } from './pdf-ops'
 import { effectiveBox, toUserSpace, visualSize, type Box } from './geometry'
 import { UnsupportedTextError, ValidationError } from './errors'
 import { STAMP_RGB, type StampColor } from './stamp-colors'
@@ -49,19 +49,6 @@ function drawVisual(page: PDFPage, font: PDFFont, text: string, size: number, vx
   page.drawText(text, { x, y, size, font, color, opacity, rotate: degrees(rot + extraAngle) })
 }
 
-// The pages an option applies to: every page, or the listed 0-based indices (checked).
-function targetPages(doc: Awaited<ReturnType<typeof loadPdf>>, indices: number[] | undefined): PDFPage[] {
-  const all = doc.getPages()
-  if (!indices) return all
-  const out = indices.map(i => {
-    const p = all[i]
-    if (!Number.isInteger(i) || !p) throw new ValidationError(`Page ${i + 1} doesn't exist: this PDF has ${all.length} pages.`)
-    return p
-  })
-  if (!out.length) throw new ValidationError('Choose at least one page.')
-  return out
-}
-
 export async function watermark(input: Uint8Array, o: WatermarkOptions): Promise<Uint8Array> {
   const text = o.text.trim()
   if (!text) throw new ValidationError('Enter the watermark text.')
@@ -71,7 +58,7 @@ export async function watermark(input: Uint8Array, o: WatermarkOptions): Promise
   if (img) return watermarkImage(doc, img, o)
   const font = await doc.embedFont(StandardFonts.HelveticaBold)
   assertEncodable(font, text)
-  for (const page of targetPages(doc, o.pages)) {
+  for (const page of drawingPages(doc, o.pages)) {
     const [w, h] = visualSize(visibleBox(page), page.getRotation().angle)
     const size = o.fontSize / userUnit(page)
     const tw = font.widthOfTextAtSize(text, size)
@@ -91,7 +78,7 @@ async function watermarkImage(doc: Awaited<ReturnType<typeof loadPdf>>, img: Tex
   let png: Awaited<ReturnType<typeof doc.embedPng>>
   try { png = await doc.embedPng(img.png) } catch { throw new ValidationError('The watermark picture could not be read.') }
   const a = (o.angle * Math.PI) / 180
-  for (const page of targetPages(doc, o.pages)) {
+  for (const page of drawingPages(doc, o.pages)) {
     const box = visibleBox(page)
     const rot = page.getRotation().angle
     const [w, h] = visualSize(box, rot)
@@ -109,7 +96,7 @@ async function watermarkImage(doc: Awaited<ReturnType<typeof loadPdf>>, img: Tex
 export async function addPageNumbers(input: Uint8Array, o: PageNumberOptions): Promise<Uint8Array> {
   if (!Number.isInteger(o.start) || o.start < 0) throw new ValidationError('Start number must be a whole number, 0 or more.')
   const doc = await loadPdf(input)
-  const pages = targetPages(doc, o.pages)
+  const pages = drawingPages(doc, o.pages)
   const last = o.start + pages.length - 1
   const texts = pages.map((_, i) => pageNumberText(o.start + i, last, o))
   const images = o.textImages

@@ -1,4 +1,5 @@
 import {
+  AnnotationFlags,
   PDFArray,
   PDFBool,
   PDFButton,
@@ -24,7 +25,7 @@ import {
 import { zlibSync } from 'fflate'
 import { CorruptPdfError, ValidationError } from './errors'
 import { uniqueNames } from './names'
-import { loadPdf, saveCopy } from './pdf-ops'
+import { loadPdf, preparePageForDrawing, saveCopy } from './pdf-ops'
 import { effectiveBox } from './geometry'
 import { userUnit } from './pdf-stamp'
 import { inspectDoc, type SafetyReport } from './pdf-safety'
@@ -256,9 +257,11 @@ const INFO_KEY = { title: 'Title', author: 'Author', subject: 'Subject', keyword
 // a new modification date. XMP is left as it is: many fields live there too,
 // and some viewers prefer it, which the caller warns about.
 export async function editMetadata(input: Uint8Array, fields: MetadataEdit): Promise<Uint8Array> {
-  for (const v of Object.values(fields)) {
+  const values = Object.values(fields)
+  for (const v of values) {
     if (v !== undefined && typeof v !== 'string') throw new ValidationError('Document information must be text.')
   }
+  if (values.every(v => v === undefined)) return input.slice()
   const doc = await loadPdf(input)
   const info = (): PDFDict | undefined => dictOf(doc.context.lookup(doc.context.trailerInfo.Info))
   const apply = (k: keyof MetadataEdit, set: (v: string) => void) => {
@@ -288,7 +291,8 @@ export interface FormFieldInfo {
   type: FormFieldType
   readOnly?: boolean
   value?: string | boolean | string[]
-  options?: string[]
+  options?: string[] /* labels, in PDF order */
+  exportValues?: string[] /* dropdown/option-list: /Opt values in the same order */
   multiple?: boolean /* dropdown/option-list: several values at once */
   multiline?: boolean /* text field */
 }
@@ -308,8 +312,17 @@ export function formFieldsOf(doc: PDFDocument): FormFieldInfo[] {
       else if (f instanceof PDFTextField) out.push({ name, type: 'text', value: f.getText(), multiline: f.isMultiline() })
       else if (f instanceof PDFCheckBox) out.push({ name, type: 'checkbox', value: f.isChecked() })
       else if (f instanceof PDFRadioGroup) out.push({ name, type: 'radio', value: f.getSelected(), options: f.getOptions() })
-      else if (f instanceof PDFDropdown) out.push({ name, type: 'dropdown', value: f.isMultiselect() ? f.getSelected() : f.getSelected()[0], options: f.getOptions(), multiple: f.isMultiselect() })
-      else if (f instanceof PDFOptionList) out.push({ name, type: 'option-list', value: f.isMultiselect() ? f.getSelected() : f.getSelected()[0], options: f.getOptions(), multiple: f.isMultiselect() })
+      else if (f instanceof PDFDropdown || f instanceof PDFOptionList) {
+        const options = f.acroField.getOptions()
+        const multiple = f.isMultiselect()
+        const selected = f.getSelected()
+        out.push({
+          name, type: f instanceof PDFDropdown ? 'dropdown' : 'option-list', multiple,
+          value: multiple ? selected : selected[0],
+          options: options.map(o => o.display.decodeText()),
+          exportValues: options.map(o => o.value.decodeText()),
+        })
+      }
       else if (f instanceof PDFButton) out.push({ name, type: 'button' })
       else if (f instanceof PDFSignature) out.push({ name, type: 'signature' })
       else out.push({ name, type: 'unknown' })
@@ -327,6 +340,27 @@ export async function readFormFields(input: Uint8Array): Promise<FormFieldInfo[]
 
 export interface FillFormResult { bytes: Uint8Array; filled: string[] }
 
+function writeChoice(field: PDFDropdown | PDFOptionList, values: string[]) {
+  const options = new Map(field.acroField.getOptions().map((o, index) => [o.value.decodeText(), { ...o, index }]))
+  const selected = values.map(v => {
+    const option = options.get(v)
+    if (option) return option
+    // An editable dropdown may also contain free text.
+    const text = PDFHexString.fromText(v)
+    return { value: text, display: text, index: -1 }
+  })
+  // pdf-lib's select() validates labels and saves them as /V. Its appearance
+  // providers also read /V literally, so use labels only while drawing.
+  const { dict } = field.acroField
+  dict.set(N('V'), dict.context.obj(selected.map(o => o.display)))
+  field.defaultUpdateAppearances(field.doc.getForm().getDefaultFont())
+  if (!selected.length) dict.delete(N('V'))
+  else dict.set(N('V'), selected.length === 1 ? selected[0]!.value : dict.context.obj(selected.map(o => o.value)))
+  const indices = selected.map(o => o.index).sort((a, b) => a - b)
+  if (indices.length > 1 && indices[0]! >= 0) dict.set(N('I'), dict.context.obj(indices))
+  else dict.delete(N('I'))
+}
+
 export async function fillForm(input: Uint8Array, values: Record<string, FormValue>): Promise<FillFormResult> {
   if (!values || typeof values !== 'object' || Array.isArray(values)) throw new ValidationError('No form values were given.')
   for (const v of Object.values(values)) {
@@ -339,6 +373,7 @@ export async function fillForm(input: Uint8Array, values: Record<string, FormVal
   const byName = new Map(formFieldsOf(doc).map(f => [f.name, f]))
   if (!byName.size) throw new ValidationError('This PDF has no form fields to fill in.')
   const names = Object.keys(values)
+  if (!names.length) return { bytes: input.slice(), filled: [] }
   if (names.some(n => !byName.has(n))) throw new ValidationError('A requested field does not exist in this PDF.')
   // Validate everything before touching the document.
   for (const name of names) {
@@ -355,36 +390,33 @@ export async function fillForm(input: Uint8Array, values: Record<string, FormVal
       if (info.options && !info.options.includes(v)) throw new ValidationError('That is not one of the choices for this field.')
     }
     if (info.type === 'dropdown' || info.type === 'option-list') {
-      const list = (Array.isArray(v) ? v : [v]) as string[]
+      if (typeof v === 'boolean') throw new ValidationError('Choose one of the options.')
+      const list = Array.isArray(v) ? v : [v]
       if (!info.multiple && list.length > 1) throw new ValidationError('This field takes a single choice.')
-      const editable = info.type === 'dropdown' && ((): boolean => { try { return (form.getField(name) as PDFDropdown).isEditable() } catch { return false } })()
-      if (!editable && info.options) {
-        const bad = list.find(x => !info.options!.includes(x))
-        if (bad !== undefined) throw new ValidationError('That is not one of the choices for this field.')
-      }
+      const editable = info.type === 'dropdown' && form.getDropdown(name).isEditable()
+      if (!editable && list.some(x => !info.exportValues?.includes(x))) throw new ValidationError('That is not one of the choices for this field.')
     }
   }
-  const filled: string[] = []
   for (const name of names) {
-    const info = byName.get(name)!
+    const field = form.getField(name)
     const v = values[name]!
     try {
-      if (info.type === 'text') form.getTextField(name).setText(v as string)
-      else if (info.type === 'checkbox') { if (v) form.getCheckBox(name).check(); else form.getCheckBox(name).uncheck() }
-      else if (info.type === 'radio') form.getRadioGroup(name).select(v as string)
-      else if (info.type === 'dropdown') form.getDropdown(name).select(v as string | string[])
-      else if (info.type === 'option-list') form.getOptionList(name).select(v as string | string[])
-      filled.push(name)
+      if (field instanceof PDFTextField) field.setText(v as string)
+      else if (field instanceof PDFCheckBox) { if (v) field.check(); else field.uncheck() }
+      else if (field instanceof PDFRadioGroup) field.select(v as string)
     } catch {
       throw new ValidationError('A form field could not be filled in. Check the length and format of the value.')
     }
+    // A form-wide update can also regenerate untouched widgets with missing
+    // appearances, including ones the default font cannot encode.
+    try {
+      if (field instanceof PDFDropdown || field instanceof PDFOptionList) writeChoice(field, Array.isArray(v) ? v : [v as string])
+      else if (field.needsAppearancesUpdate()) field.defaultUpdateAppearances(form.getDefaultFont())
+    } catch {
+      throw new ValidationError('The form font could not display these values. Try basic Latin characters or a different form reader.')
+    }
   }
-  try {
-    form.updateFieldAppearances()
-  } catch {
-    throw new ValidationError('The form font could not display these values. Try basic Latin characters or a different form reader.')
-  }
-  return { bytes: await doc.save({ useObjectStreams: true, updateFieldAppearances: false }), filled }
+  return { bytes: await doc.save({ useObjectStreams: true, updateFieldAppearances: false }), filled: names }
 }
 
 export interface FlattenFormsResult { bytes: Uint8Array; flattened: number; signed: boolean }
@@ -397,8 +429,43 @@ export async function flattenForms(input: Uint8Array): Promise<FlattenFormsResul
   const fields = form.getFields()
   if (!fields.length) throw new ValidationError('This PDF has no form fields to flatten.')
   try {
+    // pdf-lib paints every widget in /Kids, regardless of its annotation
+    // flags. A field may have both visible and hidden copies on the same page.
+    const hidden = AnnotationFlags.Hidden | AnnotationFlags.Invisible | AnnotationFlags.NoView
+    const annotations = new Set<PDFObject>()
+    const drawingTargets = new Set<PDFObject>()
+    for (const field of fields) {
+      const kids = field.acroField.Kids()
+      const widgets = field.acroField.getWidgets()
+      for (let i = widgets.length - 1; i >= 0; i--) {
+        // A merged field/widget has no /Kids and is itself the annotation.
+        const ref = kids?.get(i) ?? field.ref
+        const widget = widgets[i]!
+        annotations.add(ref)
+        if (widget.hasFlag(AnnotationFlags.ToggleNoView) || widget.dict.has(N('OC'))) {
+          throw new ValidationError('This form has fields whose visibility can change. Flattening cannot preserve that visibility.')
+        }
+        if (widget.hasFlag(hidden)) field.acroField.removeWidget(i)
+        else drawingTargets.add(widget.P() ?? ref)
+      }
+      if ((field instanceof PDFDropdown || field instanceof PDFOptionList) && field.needsAppearancesUpdate()) {
+        writeChoice(field, field.getSelected())
+      }
+    }
+    // /P is optional; pdf-lib falls back to finding the widget in /Annots.
+    for (const page of doc.getPages()) {
+      if (drawingTargets.has(page.ref) || page.node.Annots()?.asArray().some(a => drawingTargets.has(a))) preparePageForDrawing(page)
+    }
     form.flatten()
-  } catch {
+    // Keep /Annots available for pdf-lib's page lookup until after flattening.
+    // Remove detached widgets and any dangling references to flattened ones.
+    for (const page of doc.getPages()) {
+      const annots = page.node.Annots()
+      if (!annots) continue
+      for (let i = annots.size() - 1; i >= 0; i--) if (annotations.has(annots.get(i))) annots.remove(i)
+    }
+  } catch (error) {
+    if (error instanceof ValidationError) throw error
     throw new ValidationError('The form fields could not be flattened. This can happen with unusual field appearances.')
   }
   // pdf-lib leaves an empty AcroForm behind; drop it so readers see no form.

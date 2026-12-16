@@ -1,7 +1,7 @@
+import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { checkFiles, checkServiceWorker, KILL_SWITCH, MAX_BYTES, MAX_FILES, unknownHosts } from '../scripts/manifest-lib.mjs'
-import { injectPrecache } from '../scripts/precache-lib.mjs'
-import { readFileSync } from 'node:fs'
+import { assetInfo, precacheList } from '../scripts/precache-lib.mjs'
 
 const f = (path: string, bytes = 100) => ({ path, bytes })
 const noText = () => ''
@@ -89,33 +89,79 @@ describe('tesseract.js CDN fallbacks (scripts/tesseract-no-cdn.mjs)', async () =
 })
 
 describe('offline-copy service worker check', () => {
-  const SRC = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
-  const SHA = '0123456789abcdef'
-  const list = (urls: string[]) => ({ version: 'fedcba9876543210', entries: urls.map(url => ({ url, bytes: 1, sha: SHA })) })
-  const PATHS = new Set(['index.html', 'assets/index-abc.js', 'sw.js', 'pdfjs/cmaps/a.bcmap'])
+  const worker = (inventory: unknown) => `const PRECACHE = /*__PRECACHE__*/${JSON.stringify(inventory)}/*__END__*/`
+  const files = [
+    ...['index.html', 'assets/index-abc.js', 'assets/index-abc.css', 'theme-init.js', 'sw.js', '_headers',
+      'robots.txt', 'assets/x.js.map', '.vite/manifest.json'].map(path => assetInfo(path, Buffer.from(path))),
+    { ...assetInfo('ocr/core/tesseract-core-simd-lstm.wasm.js', Buffer.from('core')), groups: ['eng', 'hin', 'guj'], engine: 'ocr' },
+    { ...assetInfo('ocr/lang/eng.traineddata.gz', gzipSync('model')), groups: ['eng'] },
+  ]
+  const list = precacheList(files)
+  const errors = (inventory: unknown) => checkServiceWorker(worker(inventory), files).join('\n')
+  const change = (url: string, patch: object) => errors({
+    ...list, entries: list.entries.map(e => e.url === url ? { ...e, ...patch } : e),
+  })
 
-  it('passes a built sw.js whose every listed file exists', () => {
-    expect(checkServiceWorker(injectPrecache(SRC, list(['/', '/assets/index-abc.js', '/pdfjs/cmaps/a.bcmap'])), PATHS)).toEqual([])
+  it('passes a complete inventory with the build’s intentional exclusions', () => {
+    expect(checkServiceWorker(worker(list), files)).toEqual([])
   })
   it('fails when sw.js is missing', () => {
-    expect(checkServiceWorker(null, PATHS)[0]).toMatch(/sw\.js is missing/)
+    expect(checkServiceWorker(null, files)[0]).toMatch(/sw\.js is missing/)
   })
   it('fails on the unbuilt placeholder (null list): precache.mjs did not run', () => {
-    expect(checkServiceWorker(SRC, PATHS)[0]).toMatch(/empty precache list/)
+    expect(errors(null)).toMatch(/empty precache list/)
   })
   it('fails when the placeholder is gone or unreadable', () => {
-    expect(checkServiceWorker('self.addEventListener("fetch", () => {})', PATHS)[0]).toMatch(/no readable precache list/)
-    expect(checkServiceWorker('/*__PRECACHE__*/{oops/*__END__*/', PATHS)[0]).toMatch(/no readable precache list/)
+    expect(checkServiceWorker('self.addEventListener("fetch", () => {})', files)[0]).toMatch(/no readable precache list/)
+    expect(checkServiceWorker('/*__PRECACHE__*/{oops/*__END__*/', files)[0]).toMatch(/no readable precache list/)
   })
-  it('fails when a listed path is absent from dist/, or "/" or a hash is missing', () => {
-    const errs = checkServiceWorker(injectPrecache(SRC, list(['/assets/index-abc.js', '/assets/gone.js'])), PATHS)
-    expect(errs.join('\n')).toMatch(/does not include "\/"/)
-    expect(errs.join('\n')).toMatch(/lists \/assets\/gone\.js, which is not in dist/)
-    const noSha = { version: 'fedcba9876543210', entries: [{ url: '/', bytes: 1 }] }
-    expect(checkServiceWorker(injectPrecache(SRC, noSha as never), PATHS)[0]).toMatch(/no content hash/)
-    expect(checkServiceWorker(injectPrecache(SRC, { version: 'fedcba9876543210', entries: [] }), PATHS)[0]).toMatch(/no entries/)
+  it('requires all shell assets even when the root entry is present', () => {
+    const rootOnly = errors({ ...list, entries: list.entries.filter(e => e.url === '/') })
+    expect(rootOnly).toContain('missing required entry /assets/index-abc.js')
+    expect(rootOnly).toContain('missing required entry /assets/index-abc.css')
+    expect(errors({ ...list, entries: [] })).toMatch(/no entries/)
+    expect(change('/', { url: '/index.html' })).toMatch(/does not include "\/"/)
+    for (const url of ['/', '/assets/index-abc.js', '/assets/index-abc.css']) {
+      expect(change(url, { groups: ['pdf'] })).toMatch(/shared shell/)
+    }
   })
-  it('accepts a kill-switch sw.js (no list) only with the marker', () => {
-    expect(checkServiceWorker(`// ${KILL_SWITCH}\nself.registration.unregister()`, PATHS)).toEqual([])
+  it('rejects duplicate, unknown, excluded and noncanonical URLs', () => {
+    expect(errors({ ...list, entries: [...list.entries, list.entries[0]] })).toMatch(/duplicate URL/)
+    for (const url of ['/assets/gone.js', '/sw.js', '/_headers', '/robots.txt', 'theme-init.js']) {
+      expect(change('/theme-init.js', { url })).toContain(`lists ${url}, which is not an eligible`)
+    }
+  })
+  it('rejects malformed records, groups and feature probes before worker initialization', () => {
+    expect(errors({ ...list, entries: [...list.entries, null] })).toMatch(/without a URL/)
+    for (const probes of [undefined, {}, [], [[]], [['simd', [1]]]]) expect(errors({ ...list, probes })).toMatch(/OCR probes/)
+    for (const groups of [undefined, null, 'pdf', ['unknown'], ['qr', 'qr']]) {
+      expect(change('/theme-init.js', { groups })).toMatch(/invalid groups/)
+    }
+    expect(change('/theme-init.js', { engine: 'unknown' })).toMatch(/invalid engine/)
+    expect(change('/ocr/core/tesseract-core-simd-lstm.wasm.js', { core: 'plain' })).toMatch(/wrong OCR core/)
+  })
+  it('matches byte counts and both raw and decoded hash prefixes to the built files', () => {
+    const zeros = '0'.repeat(16)
+    expect(change('/assets/index-abc.js', { bytes: 1 })).toMatch(/byte count/)
+    expect(change('/theme-init.js', { sha: undefined })).toMatch(/content hash/)
+    expect(errors({ ...list, entries: list.entries.map(e => ({ ...e, sha: zeros })) })).toMatch(/content hash/)
+    const model = '/ocr/lang/eng.traineddata.gz'
+    expect(change(model, { decodedSha: undefined })).toMatch(/decoded hash/)
+    expect(change(model, { decodedSha: zeros })).toMatch(/decoded hash/)
+    expect(change('/theme-init.js', { decodedSha: zeros })).toMatch(/decoded hash/)
+  })
+  it('requires the current version and policy even for unchanged response bodies', () => {
+    expect(errors({ ...list, version: '0'.repeat(16) })).toMatch(/version/)
+    expect(errors({ ...list, policy: undefined })).toMatch(/policy/)
+    const updated = files.map(f => f.path === '_headers' ? assetInfo(f.path, Buffer.from('changed')) : f)
+    expect(checkServiceWorker(worker(list), updated).join('\n')).toMatch(/policy.*_headers/)
+  })
+  it('rejects a stale estimate even if the worker was regenerated from its bytes', () => {
+    const stale = [...files, assetInfo('offline-sizes.json', Buffer.from('{"rows":[]}'))]
+    expect(checkServiceWorker(worker(precacheList(stale)), stale).join('\n')).toMatch(/selections do not match offline-sizes/)
+  })
+  it('only exempts a marked replacement without a precache placeholder', () => {
+    expect(checkServiceWorker(`// ${KILL_SWITCH}\nself.registration.unregister()`, files)).toEqual([])
+    expect(checkServiceWorker(`// ${KILL_SWITCH}\n${worker(null)}`, files)[0]).toMatch(/empty precache list/)
   })
 })

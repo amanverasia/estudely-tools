@@ -5,6 +5,7 @@ import { PDFDocument } from 'pdf-lib'
 import { afterEach, expect, it, vi } from 'vitest'
 import { inspectDocument } from '../lib/document-tools'
 import { selectPages } from '../lib/pdf-ops'
+import { accepts, utilities } from '../tools/catalog'
 import applications from './applications'
 import packet from './packet'
 import type { Run, Setup } from './types'
@@ -233,7 +234,7 @@ it('keeps pending ranges and framing across fixes, never relabels an already cor
   editor.abort()
 })
 
-it('retains untouched kit outputs by identity but decodes their actual bytes again after an edit', async () => {
+function kitFixture() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.stubGlobal('File', LocalFile)
   vi.stubGlobal('Blob', LocalBlob)
@@ -252,6 +253,53 @@ it('retains untouched kit outputs by identity but decodes their actual bytes aga
   original.getContext('2d').fillRect(0, 0, 40, 80)
   const files = ['a.png', 'b.png'].map(name => new File([new Uint8Array(original.toBuffer('image/png'))], name, { type: 'image/png' }))
   operation.selection!(files)
+  return { editor, operation, options, files, decoded }
+}
+
+it('counts only certificate images and refuses oversized originals and replacements before any certificate read', async () => {
+  const { editor, operation, options, files } = kitFixture()
+  const kit = utilities.find(tool => tool.id === 'exam-pack')!
+  // Stop at the first whole-file read in the admitted case; building a
+  // 300-page PDF is unnecessary to exercise this boundary.
+  const read = vi.fn(async () => { throw new Error('Reached certificate read') })
+  const proof = (name: string) => Object.assign(new File(['x'], name), { arrayBuffer: read })
+  const images = Array.from({ length: 301 }, (_, i) => proof(`${i}.png`))
+  const pdf = proof('proof.pdf')
+  const allowed = [pdf, ...files, ...images.slice(1)]
+  const over = [...allowed, images[0]!]
+  const run = (selection: File[]) => operation.run({ files: selection, text: '', signal: editor.signal,
+    note: vi.fn(), detail: vi.fn(), progress: vi.fn(), ops: {} as Run['ops'] })
+  const error = /301 certificate images.*300 or fewer/
+  operation.selection!(over)
+  expect(accepts(kit, over)).toBe(false)
+  expect(operation.validate!()).toMatch(error)
+  await expect(run(over)).rejects.toThrow(error)
+  expect(read).not.toHaveBeenCalled()
+  operation.selection!(allowed)
+  expect(accepts(kit, allowed)).toBe(true)
+  expect(operation.validate!()).toBeUndefined()
+  await expect(run(allowed)).rejects.toThrow('Reached certificate read')
+  expect(read).toHaveBeenCalledOnce()
+  read.mockClear()
+
+  const picker = field(options, 'Replacement certificates')
+  const replace = (files: File[]) => {
+    Object.defineProperty(picker, 'files', { configurable: true, value: files })
+    picker.dispatchEvent(new Event('change'))
+  }
+  replace([pdf, ...images])
+  expect(operation.validate!()).toMatch(error)
+  await expect(run(allowed)).rejects.toThrow(error)
+  expect(read).not.toHaveBeenCalled()
+  replace([pdf, ...images.slice(1)])
+  expect(operation.validate!()).toBeUndefined()
+  await expect(run(allowed)).rejects.toThrow('Reached certificate read')
+  expect(read).toHaveBeenCalledOnce()
+  editor.abort()
+})
+
+it('retains untouched kit outputs by identity but decodes their actual bytes again after an edit', async () => {
+  const { editor, operation, options, files, decoded } = kitFixture()
   let report!: HTMLElement
   const ctx = { files, note: vi.fn(), detail: (el: HTMLElement) => { report = el }, progress: vi.fn(), signal: new AbortController().signal } as unknown as Run
   const first = await operation.run(ctx)

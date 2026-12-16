@@ -1,8 +1,7 @@
 import { h } from '../../dom'
-import type { MetadataEdit, MetadataInfo } from '../../lib/document-tools'
+import type { MetadataEdit } from '../../lib/document-tools'
 import { ValidationError } from '../../lib/errors'
 import { outName } from '../../lib/names'
-import { textField } from '../../ui/fields'
 import type { WorkerFormTool } from '../types'
 
 // Edits the classic Info dictionary entries. The current values are read
@@ -23,19 +22,25 @@ const KEYS = [
 
 const def: WorkerFormTool<MetadataOptions> = {
   form({ files, signal, ops }) {
-    const inputs = KEYS.map(([k, label]) => ({ k, f: textField(label) }))
-    for (const { f } of inputs) f.input.disabled = true
-    let current: MetadataInfo | undefined
+    const inputs = KEYS.map(([k, label]) => {
+      const input = h('textarea', { id: `metadata-${k}`, rows: 2, disabled: true, autocomplete: 'off', spellcheck: 'false' })
+      const el = h('div', { class: 'field' }, h('label', { for: input.id }, label), input)
+      return { k, input, el, initial: '' }
+    })
+    let hasXmp: boolean | undefined
     const note = h('p', { class: 'hint', 'aria-live': 'polite' }, files[0] ? 'Reading the current information…' : '')
     if (files[0]) {
       void ops.run('readMetadata', [files[0].bytes], signal)
         .then(m => {
           if (signal.aborted) return
-          current = m
-          for (const { k, f } of inputs) {
-            f.input.value = m[k] ?? ''
-            f.input.disabled = false
+          for (const field of inputs) {
+            field.input.value = m[field.k] ?? ''
+            // The textarea shows CR, LF and CRLF as LF. Keep the PDF's exact
+            // string unless the user changes what the control actually shows.
+            field.initial = field.input.value
+            field.input.disabled = false
           }
+          hasXmp = m.hasXmp
           note.textContent = m.hasXmp
             ? 'This PDF also carries XMP document information, which this tool does not change; some viewers read XMP first and may still show the old values.'
             : ''
@@ -45,15 +50,15 @@ const def: WorkerFormTool<MetadataOptions> = {
         })
     }
     return {
-      el: h('div', {}, ...inputs.map(i => i.f.el), note,
+      el: h('div', {}, ...inputs.map(i => i.el), note,
         h('p', { class: 'hint' }, 'Leave a box empty to remove that entry. The modification date is set to now; the creation date is kept.')),
       read() {
-        if (!current) throw new ValidationError(note.textContent!)
+        if (hasXmp === undefined) throw new ValidationError(note.textContent!)
         const fields: MetadataEdit = {}
-        for (const { k, f } of inputs) {
-          if (f.get() !== (current[k] ?? '')) fields[k] = f.get().trim()
+        for (const { k, input, initial } of inputs) {
+          if (input.value !== initial) fields[k] = input.value.trim()
         }
-        return { fields, hasXmp: current.hasXmp }
+        return { fields, hasXmp }
       },
     }
   },

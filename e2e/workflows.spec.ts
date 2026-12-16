@@ -71,6 +71,7 @@ test('a batch can be protected and reopened together, with passwords cleared aft
   await expect(page.getByLabel('Confirm password')).toHaveValue('')
   await expect(page.locator('.use-in a')).toHaveCount(1)
   await page.locator('.use-in').getByRole('link', { name: 'Remove password' }).click()
+  await expect(page.locator('main h1')).toHaveText('Remove password')
   await expect(page.locator('ul.files li')).toHaveCount(2)
   await expect(page.getByLabel('Password', { exact: true })).toHaveValue('')
   await caseFor('unlock').fill(page)

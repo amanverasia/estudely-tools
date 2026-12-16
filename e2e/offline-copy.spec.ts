@@ -42,6 +42,33 @@ async function optIn(page: Page) {
 }
 
 test.describe('opt-in offline copy', () => {
+  for (const denied of ['caches', 'serviceWorker'] as const) {
+    test(`Word counter still runs when the ${denied} getter throws`, async ({ page }) => {
+      const errors: Error[] = []
+      page.on('pageerror', error => errors.push(error))
+      await page.addInitScript(api => {
+        const target = api === 'caches' ? window : navigator
+        const original = Object.getOwnPropertyDescriptor(target, api)
+        Object.defineProperty(target, api, {
+          configurable: true,
+          get() { throw new DOMException('Storage denied', 'SecurityError') },
+        })
+        window.addEventListener('restore-storage', () => {
+          if (original) Object.defineProperty(target, api, original)
+          else Reflect.deleteProperty(target, api)
+        }, { once: true })
+      }, denied)
+      await page.goto('/#/word-count')
+      await expect(offlineStatus(page)).toContainText('can’t keep an offline copy')
+      await page.getByLabel('Input text', { exact: true }).fill('Three synthetic words')
+      await run(page)
+      await expect(page.getByLabel('Result text')).toHaveValue(/Words: 3\b/)
+      expect(errors).toEqual([])
+      await page.evaluate(() => window.dispatchEvent(new Event('restore-storage')))
+      expect(await storageSnapshot(page)).toEqual({ regs: 0, names: [], entries: [], other: [] })
+    })
+  }
+
   test('nothing is registered or stored until the button is clicked', async ({ page }) => {
     await page.goto('/#/about')
     await expect(offlineStatus(page)).toContainText('Not available offline')

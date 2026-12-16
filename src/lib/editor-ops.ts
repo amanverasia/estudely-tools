@@ -1,5 +1,5 @@
 import { LineCapStyle, LineJoinStyle, popGraphicsState, pushGraphicsState, setLineJoin, StandardFonts, degrees, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib'
-import { loadPdf } from './pdf-ops'
+import { drawingPages, loadPdf, preparePageForDrawing } from './pdf-ops'
 import { effectiveBox, toUserSpace, visualSize, type Box } from './geometry'
 import { UnsupportedTextError, ValidationError } from './errors'
 import { userUnit, type TextImage } from './pdf-stamp'
@@ -107,19 +107,6 @@ function checkElement(el: EditorElement, pageCount: number) {
   }
 }
 
-// The pages an image watermark applies to (default every page), checked.
-function targetPages(doc: Awaited<ReturnType<typeof loadPdf>>, indices: number[] | undefined): PDFPage[] {
-  const all = doc.getPages()
-  if (!indices) return all
-  const out = indices.map(i => {
-    const p = all[i]
-    if (!Number.isInteger(i) || !p) throw new ValidationError(`Page ${i + 1} doesn't exist: this PDF has ${all.length} pages.`)
-    return p
-  })
-  if (!out.length) throw new ValidationError('Choose at least one page.')
-  return out
-}
-
 const visibleBox = (page: PDFPage): Box => effectiveBox(page.getCropBox(), page.getMediaBox())
 const rgbOf = (c: EditorColor) => { const [r, g, b] = EDITOR_RGB[c]; return rgb(r, g, b) }
 
@@ -138,6 +125,7 @@ export async function applyEditor(input: Uint8Array, elements: EditorElement[]):
   const doc = await loadPdf(input)
   const pageCount = doc.getPageCount()
   for (const el of elements) checkElement(el, pageCount)
+  for (const index of new Set(elements.map(el => el.page))) preparePageForDrawing(doc.getPage(index))
 
   const fonts = new Map<boolean, Promise<PDFFont>>()
   const fontOf = (bold: boolean) => {
@@ -282,7 +270,7 @@ export async function imageWatermark(input: Uint8Array, image: ImageInput, o: Im
   if (!(o.opacity > 0)) throw new ValidationError('Opacity must be more than 0.')
   checkAngle(o.angle)
   const doc = await loadPdf(input)
-  const pages = targetPages(doc, o.pages)
+  const pages = drawingPages(doc, o.pages)
   let embedded: PDFImage
   try { embedded = image.type === 'image/png' ? await doc.embedPng(image.bytes) : await doc.embedJpg(image.bytes) }
   catch { throw new ValidationError('The watermark image could not be read. Use a PNG or JPEG image.') }

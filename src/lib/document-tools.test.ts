@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
+import { Canvas } from '@napi-rs/canvas'
 import { describe, expect, it } from 'vitest'
-import { PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, degrees } from 'pdf-lib'
+import { AnnotationFlags, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, degrees } from 'pdf-lib'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { unzlibSync, zlibSync } from 'fflate'
 import { assemblePageText, buildTextDocument } from './page-text'
 import { commonSizeName, formatDocumentReport, formatPageNumbers, summarizePageSizes } from './document-report'
@@ -139,6 +141,55 @@ describe('readFormFields / fillForm', () => {
     expect((await pageTexts(flat.bytes))[0]).toContain('Grace')
   })
 
+  it('draws choice labels but stores export values and the selected /Opt indices', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([300, 300])
+    const form = doc.getForm()
+    const region = form.createDropdown('Region')
+    const pair = (value: string, label: string) => [PDFString.of(value), PDFString.of(label)]
+    region.acroField.dict.set(N('Opt'), doc.context.obj([pair('N', 'North'), pair('S', 'South')]))
+    region.select('North')
+    region.addToPage(page, { x: 10, y: 240, width: 150, height: 30 })
+    region.acroField.dict.set(N('V'), PDFString.of('N'))
+    const colours = form.createOptionList('Colours')
+    colours.enableMultiselect()
+    colours.acroField.dict.set(N('Opt'), doc.context.obj([pair('R', 'Red'), PDFString.of('Blue'), pair('G', 'Green')]))
+    colours.addToPage(page, { x: 10, y: 100, width: 150, height: 100 })
+    const input = await doc.save({ updateFieldAppearances: false })
+    await expect(fillForm(input, { Region: 'South' })).rejects.toThrow(/not one of the choices/)
+    await expect(fillForm(input, { Colours: ['Green'] })).rejects.toThrow(/not one of the choices/)
+
+    const { bytes } = await fillForm(input, { Region: 'S', Colours: ['Blue', 'G'] })
+    const saved = (await PDFDocument.load(bytes)).getForm()
+    expect(saved.getDropdown('Region').getSelected()).toEqual(['S'])
+    expect(saved.getDropdown('Region').getOptions()).toEqual(['North', 'South'])
+    expect(saved.getDropdown('Region').isEditable()).toBe(false)
+    const list = saved.getOptionList('Colours')
+    expect(list.getSelected()).toEqual(['Blue', 'G'])
+    expect(list.acroField.dict.lookup(N('I'), PDFArray).asArray().map(String)).toEqual(['1', '2'])
+    const [text] = await pageTexts((await flattenForms(bytes)).bytes)
+    expect(text).toContain('South')
+    expect(text).not.toContain('North')
+    expect(text).toContain('Green')
+
+    const cleared = await fillForm(bytes, { Colours: [] })
+    const empty = (await PDFDocument.load(cleared.bytes)).getForm().getOptionList('Colours')
+    expect(empty.getSelected()).toEqual([])
+    expect(empty.acroField.dict.has(N('I'))).toBe(false)
+  })
+
+  it('does not try to create a missing appearance for an unrelated field', async () => {
+    const doc = await PDFDocument.load(await formPdf())
+    const paragraph = doc.getForm().getTextField('notes')
+    paragraph.setText('α\rβ')
+    paragraph.acroField.getWidgets()[0]!.dict.delete(N('AP'))
+    const input = await doc.save({ updateFieldAppearances: false })
+    const { bytes } = await fillForm(input, { 'person.name': 'Grace' })
+    const saved = (await PDFDocument.load(bytes)).getForm().getTextField('notes')
+    expect(saved.getText()).toBe('α\rβ')
+    expect(saved.acroField.getWidgets()[0]!.dict.has(N('AP'))).toBe(false)
+  })
+
   it('refuses unknown fields, wrong kinds and bad choices without leaking the value', async () => {
     const pdf = await formPdf()
     const marker = 'ESDY-LEAK-7f3a9c'
@@ -165,6 +216,82 @@ describe('flattenForms', () => {
     expect(await readFormFields(bytes)).toEqual([])
     const texts = await pageTexts(bytes)
     expect(texts[0]).toContain('Ada')
+  })
+
+  it('paints only visible widgets, including when a field has both hidden and visible copies', async () => {
+    const doc = await PDFDocument.create()
+    const form = doc.getForm()
+    const page = () => doc.addPage([220, 60])
+    const box = { x: 10, y: 10, width: 200, height: 40, borderWidth: 0 }
+    const hidden = form.createTextField('Hidden')
+    hidden.setText('Omitted')
+    hidden.addToPage(page(), { ...box, hidden: true })
+    const visible = form.createTextField('Visible')
+    visible.setText('Shown')
+    visible.addToPage(page(), { ...box })
+    const mixed = form.createTextField('Mixed')
+    mixed.setText('Shared')
+    mixed.addToPage(page(), { ...box, hidden: true })
+    mixed.addToPage(page(), { ...box })
+    for (const flag of [AnnotationFlags.NoView, AnnotationFlags.Invisible]) {
+      mixed.addToPage(page(), { ...box })
+      mixed.acroField.getWidgets().at(-1)!.setFlag(flag)
+    }
+    // Page lookup must also work without /P. A shared /Contents array must
+    // never make a visible widget bleed onto the pages where it is hidden.
+    mixed.acroField.getWidgets()[1]!.dict.delete(N('P'))
+    const stream = doc.context.register(doc.context.stream('q Q\n'))
+    const contents = doc.context.register(doc.context.obj([stream]))
+    const resources = doc.context.register(doc.context.obj({}))
+    for (const p of doc.getPages()) {
+      p.node.set(N('Contents'), contents)
+      p.node.set(N('Resources'), resources)
+    }
+
+    const { bytes, flattened } = await flattenForms(await doc.save())
+    expect(flattened).toBe(3)
+    expect((await inspectDocument(bytes)).safety?.hasForm).toBe(false)
+    expect(await pageTexts(bytes)).toEqual(['', 'Shown', '', 'Shared', '', ''])
+    const task = getDocument({
+      data: bytes.slice(), useSystemFonts: false, standardFontDataUrl: `${process.cwd()}/node_modules/pdfjs-dist/standard_fonts/`,
+    })
+    try {
+      const pdf = await task.promise
+      const ink = []
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const p = await pdf.getPage(i)
+        const viewport = p.getViewport({ scale: 1 })
+        const canvas = new Canvas(viewport.width, viewport.height)
+        await p.render({ canvas: canvas as unknown as HTMLCanvasElement, viewport }).promise
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+        ink.push(pixels.data.some(c => c < 128))
+      }
+      expect(ink).toEqual([false, true, false, true, false, false])
+    } finally { await task.destroy() }
+  })
+
+  it('drops a hidden merged field/widget without an appearance and keeps unrelated annotations', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage()
+    const ctx = doc.context
+    const field = ctx.register(ctx.obj({
+      Type: 'Annot', Subtype: 'Widget', FT: 'Tx', T: PDFString.of('Hidden'), V: PDFString.of('Omitted'),
+      Rect: [10, 10, 150, 50], F: AnnotationFlags.Hidden,
+    }))
+    const note = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [10, 80, 30, 100], Contents: PDFString.of('Note') }))
+    page.node.set(N('Annots'), ctx.obj([field, note]))
+    doc.catalog.set(N('AcroForm'), ctx.obj({ Fields: [field] }))
+    const { bytes } = await flattenForms(await doc.save())
+    expect(await pageTexts(bytes)).toEqual([''])
+    const annots = (await PDFDocument.load(bytes)).getPage(0).node.Annots()!
+    expect(annots.size()).toBe(1)
+    expect(annots.lookup(0, PDFDict).get(N('Subtype'))).toBe(N('Text'))
+  })
+
+  it('stops when flattening would discard conditional field visibility', async () => {
+    const doc = await PDFDocument.load(await formPdf())
+    doc.getForm().getTextField('notes').acroField.getWidgets()[0]!.setFlag(AnnotationFlags.ToggleNoView)
+    await expect(flattenForms(await doc.save())).rejects.toThrow(/visibility/)
   })
 
   it('refuses PDFs with no fields or with XFA', async () => {

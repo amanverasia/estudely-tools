@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, type PDFRef, type PDFString, decodePDFRawStream } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, type PDFRef, PDFString, decodePDFRawStream } from 'pdf-lib'
+import { extractAttachments } from './document-tools'
 import { inspectPdf, merge, rotatePages, selectPages, splitPdf } from './pdf-ops'
 import { safetyNotices } from './safety-notices'
-import { FEATURE_AUTHOR, FEATURE_TITLE, FIELD_PAGE_HEX, LINK_URL, NOTE_TEXT, makeFeaturePdf, makeMultiPageFieldPdf, makePdf, makeRichPdf, makeSignedLikePdf, pageTexts } from '../test/fixtures'
+import { FEATURE_AUTHOR, FEATURE_TITLE, FIELD_PAGE_HEX, LEAK_MARKER, LINK_URL, NOTE_TEXT, makeFeaturePdf, makeMultiPageFieldPdf, makePdf, makeRichPdf, makeSignedLikePdf, pageTexts } from '../test/fixtures'
 
 const N = PDFName.of
 async function annotsOf(bytes: Uint8Array, page = 0) {
@@ -34,6 +35,45 @@ describe('inspectPdf', () => {
 })
 
 describe('what survives page operations', () => {
+  it.each(['document', 'annotation', 'both', 'catalog AF', 'page AF'])('omits %s attachments as announced, without changing other annotations', async origin => {
+    const source = await PDFDocument.load(await makeRichPdf())
+    const ctx = source.context, page = source.getPage(0)
+    const file = ctx.register(ctx.stream(LEAK_MARKER, { Type: 'EmbeddedFile' }))
+    const name = PDFString.of('sample.txt')
+    const spec = ctx.register(ctx.obj({ Type: 'Filespec', F: name, EF: { F: file } }))
+    if (origin === 'document' || origin === 'both') source.catalog.set(N('Names'), ctx.obj({ EmbeddedFiles: { Names: [name, spec] } }))
+    if (origin === 'catalog AF') source.catalog.set(N('AF'), ctx.obj([spec]))
+    if (origin === 'page AF') page.node.set(N('AF'), ctx.obj([spec]))
+    if (origin === 'annotation' || origin === 'both') {
+      const attachment = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'FileAttachment', Rect: [1, 1, 10, 10], FS: spec }))
+      const popup = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Popup', Rect: [1, 1, 20, 20], Parent: attachment }))
+      const arr = page.node.Annots()!
+      arr.insert(0, attachment)
+      arr.insert(1, popup)
+      arr.lookup(arr.size() - 1, PDFDict).set(N('IRT'), attachment)
+      if (origin === 'both') {
+        arr.lookup(arr.size() - 1, PDFDict).set(N('AF'), ctx.obj([spec]))
+        arr.push(ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [5, 5, 20, 20], A: { S: 'GoToE', F: spec, D: [0, 'Fit'] } })))
+      }
+      page.node.set(N('Annots'), ctx.register(arr))
+    }
+    const input = await source.save()
+    expect((await extractAttachments(input)).map(f => f.name)).toEqual(['sample.txt'])
+    const safety = await inspectPdf(input)
+    expect(safetyNotices('extract', [{ name: 'test.pdf', safety }]).join(' ')).toMatch(/attached files .*not copied/)
+
+    const output = await selectPages(input, [0, 2])
+    await expect(extractAttachments(output)).rejects.toThrow(/no attached files/)
+    expect((await inspectPdf(output)).hasAttachments).toBe(false)
+    expect(Buffer.from(output).toString('latin1')).not.toContain(LEAK_MARKER)
+    const { doc, annots } = await annotsOf(output)
+    expect(annots.map(sub)).toEqual(['/Widget', '/Link', '/Link', '/Text', ...(origin === 'both' ? ['/Link'] : [])])
+    if (origin === 'both') expect(annots[4]!.has(N('A'))).toBe(false)
+    expect(uri(annots[1]!)).toBe(LINK_URL)
+    expect(annots[2]!.lookup(N('Dest'), PDFArray).get(0)).toBe(doc.getPage(1).ref)
+    expect(noteText(annots[3]!)).toBe(NOTE_TEXT)
+  })
+
   it('extract keeping page 1: web link and note kept; link to dropped page and form fields inert; no orphan pages', async () => {
     const out = await selectPages(await makeRichPdf(), [0])
     const { doc, annots } = await annotsOf(out)

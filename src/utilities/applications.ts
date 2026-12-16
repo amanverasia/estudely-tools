@@ -2,6 +2,7 @@ import { h } from '../dom'
 import { examPresets } from './application-presets'
 import type { InputFile } from '../job/task'
 import { ValidationError } from '../lib/errors'
+import { certificateProblem, examFiles } from '../lib/exam-files'
 import { isImage, isPdf, isSupported } from '../lib/file-kind'
 import { displayName } from '../lib/names'
 import type { OutSpec } from '../tools/types'
@@ -244,7 +245,9 @@ const exam: Setup = editor => {
   options.append(extras, hint(portalHint), hint('PNG and WebP are measured at the chosen dimensions without a quality search. WebP writing depends on the browser.'))
   const image = kitPart(editor, photo.fields, photo.rule, photo.preview, (ctx, files) => photo.run(files[0]!, ctx))
   const mark = kitPart(editor, signature.fields, signature.rule, signature.preview, (ctx, files) => signature.run(files[0]!, ctx))
+  let certificateError: string | undefined
   function certificateSelection(files: File[]) {
+    certificateError = certificateProblem(files)
     signed.input.checked = false
     straighten.el.hidden = signed.el.hidden = !files.length
   }
@@ -252,20 +255,17 @@ const exam: Setup = editor => {
   const documents = kitPart(editor, fields, () => ({ role: 'Certificates', formats: ['PDF'], required: required.input.checked,
     ...size.read() }), certificateSelection,
   (ctx, files) => certificates(ctx, files, checkedLimits(size.read()).max!, straighten.input.checked, signed.input.checked))
-  function roles(files: File[]) {
-    const [a, b] = files.filter(isImage)
-    return { a, b, rest: files.filter(f => f !== a && f !== b) }
-  }
   return {
     selection(files) {
-      const { a, b, rest } = roles(files)
+      const { photo: a, signature: b, certificates: rest } = examFiles(files)
       assignment.textContent = `Originals · Photo: ${a?.name ?? 'choose an image'} · Signature: ${b?.name ?? 'choose an image'} · Certificates: ${rest.length}`
       image.selection(a ? [a] : []); mark.selection(b ? [b] : []); documents.selection(rest)
     },
+    validate: () => certificateError,
     async run(ctx) {
       draft.check()
-      const { a, b } = roles(ctx.files)
-      if (!a || !b) throw new ValidationError('Select both a photograph and a signature image first.')
+      if (certificateError) throw new ValidationError(certificateError)
+      if (!examFiles(ctx.files).signature) throw new ValidationError('Select both a photograph and a signature image first.')
       const entries: Entry[] = [], outputs: OutSpec[] = []
       for (const part of [image, mark, documents]) {
         const { file, entry } = await part.prepare(ctx)
@@ -345,9 +345,8 @@ const passport: Setup = editor => {
   }
 }
 
-const pair: Setup = ({ id, options, signal }) => {
+const pair: Setup = ({ id, options }) => {
   const card = id === 'id-card'
-  const signature = card ? undefined : signatureCleanup(signal)
   const width = num('Width (mm)', card ? 85.6 : 35, 5, 190, 0.1), height = num('Height (mm)', card ? 54 : 45, 5, 120, 0.1)
   options.append(hint(card ? 'Choose the front, then the back. Both fit inside the same box without cropping.' :
     'Choose the photo first and signature second. The photo is centre-cropped; the signature fits inside 50 × 18 mm.'), row(width, height))
@@ -358,14 +357,10 @@ const pair: Setup = ({ id, options, signal }) => {
       try {
         const w = pixels(!card && i ? 50 : width.get()), ht = pixels(!card && i ? 18 : height.get())
         const x = (sheetCtx.canvas.width - w) / 2, y = pixels(16 + i * (height.get() + 12))
-        if (card) {
+        if (card || i) {
           const box = contain(src, { width: w, height: ht })
           sheetCtx.drawImage(src, x + box.x, y + box.y, box.width, box.height)
-        } else if (i) {
-          const image = signature!.draw(src, w, ht)
-          try { sheetCtx.drawImage(image, x, y) } finally { image.width = 0 }
-        }
-        else sheetCtx.drawImage(draw(src, cover(src, w / ht), { width: w, height: ht }, true).canvas, x, y)
+        } else sheetCtx.drawImage(draw(src, cover(src, w / ht), { width: w, height: ht }, true).canvas, x, y)
       } finally { src.close() }
     }
     return [await printA4(sheetCtx, ctx)]

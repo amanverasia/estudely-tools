@@ -47,7 +47,7 @@ async function record(name) {
   // Never carry a new optional model into such a copy.
   const parts = selection(meta.parts === undefined ? FULL : meta.parts)
   if (!parts) return null
-  return { parts, entries: meta.entries }
+  return { parts, entries: meta.entries, policy: meta.policy }
 }
 
 function committedUrls(meta) {
@@ -57,9 +57,11 @@ function committedUrls(meta) {
 }
 
 function announce(type) {
-  const channel = new BroadcastChannel(CHANNEL)
-  channel.postMessage({ type })
-  channel.close()
+  // Cross-tab status is advisory. Its failure cannot change a save's outcome.
+  try {
+    const channel = new BroadcastChannel(CHANNEL)
+    try { channel.postMessage({ type }) } finally { channel.close() }
+  } catch { /* The browser may restrict channels. */ }
 }
 
 async function inspect() {
@@ -78,32 +80,66 @@ async function inspect() {
     if (needed && !saved) complete = false
     return { groups: e.groups, engine: e.engine, bytes: e.bytes, saved }
   })
-  const interrupted = keys.some(key => {
+  // Extra files may be from an interrupted addition OR a committed removal.
+  // Only META tells us what the visitor can use, not which operation failed.
+  const cleanupPending = keys.some(key => {
     const path = new URL(key.url).pathname
     return path !== META && !committed.has(path)
   })
-  return { kind: complete ? 'ready' : 'missing', parts, rows, interrupted }
+  return { kind: complete ? 'ready' : 'missing', parts, rows, cleanupPending }
 }
 
-async function fetchOne(entry) {
+// The host can add a measurement script to HTML. Check the actual mount and
+// entry tags, not paths in comments or script bodies. Only the shared shell
+// is guaranteed to be in every selection.
+function validShell(html) {
+  const shell = urls(entries.filter(e => !e.groups.length))
+  const main = [...shell].find(path => /^\/assets\/index-.*\.js$/.test(path))
+  const styles = new Set([...shell].filter(path => /^\/assets\/index-.*\.css$/.test(path)))
+  if (!main) return false
+  const attr = (tag, name) => {
+    const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'))
+    return m?.[1] ?? m?.[2] ?? m?.[3] ?? ''
+  }
+  let mount = false, entry = false, theme = !shell.has('/theme-init.js')
+  const tags = html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/(<script\b[^>]*>)[\s\S]*?<\/script\s*>|(<(?:div|link)\b[^>]*>)/gi)
+  for (const [, script, tag] of tags) {
+    if (script) {
+      const src = attr(script, 'src')
+      const module = attr(script, 'type').toLowerCase() === 'module'
+      if ((module || src.startsWith('/assets/')) && !shell.has(src)) return false
+      if (module && src === main) entry = true
+      if (src === '/theme-init.js') theme = true
+    } else if (/^<div\b/i.test(tag)) {
+      if (attr(tag, 'id') === 'app') mount = true
+    } else {
+      const rel = attr(tag, 'rel').toLowerCase().split(/\s+/)
+      const href = attr(tag, 'href')
+      if ((rel.includes('stylesheet') || rel.includes('modulepreload') || href.startsWith('/assets/')) && !shell.has(href)) return false
+      if (rel.includes('stylesheet')) styles.delete(href)
+    }
+  }
+  return mount && entry && theme && !styles.size
+}
+
+async function validAsset(entry, res) {
+  if (entry.url === '/') return validShell(await res.clone().text())
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await res.clone().arrayBuffer()))
+  const sha = Array.from(digest.slice(0, 8), b => b.toString(16).padStart(2, '0')).join('')
+  // Fetch may have already removed the host's gzip content encoding.
+  return sha === entry.sha || (entry.url.endsWith('.traineddata.gz') && sha === entry.decodedSha)
+}
+
+async function fetchOne(entry, policyChanged) {
   for (const delay of [0, 1000, 4000]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay))
     try {
       const res = await fetch(entry.url, {
-        mode: 'same-origin', cache: 'no-cache', credentials: 'same-origin',
+        mode: 'same-origin', cache: policyChanged ? 'reload' : 'no-cache', credentials: 'same-origin',
         signal: AbortSignal.timeout(30_000),
       })
       if (res.status !== 200 || res.type !== 'basic' || new URL(res.url).origin !== self.location.origin) continue
-      // The host can decorate HTML and decode language gzip files. Verify
-      // the entry script in HTML and hashes of the other static files so a
-      // partial response or deployment race cannot replace a working copy.
-      if (entry.url === '/') {
-        const main = entries.find(e => /^\/assets\/index-.*\.js$/.test(e.url) && !e.groups.length)
-        if (main && !(await res.clone().text()).includes(main.url)) continue
-      } else if (!entry.url.endsWith('.gz') || !res.headers.has('content-encoding')) {
-        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await res.clone().arrayBuffer()))
-        if (Array.from(digest.slice(0, 8), b => b.toString(16).padStart(2, '0')).join('') !== entry.sha) continue
-      }
+      if (!await validAsset(entry, res)) continue
       // A redirected response cannot answer a navigation.
       return res.redirected ? new Response(await res.blob(), { headers: res.headers }) : res
     } catch { /* Retry the same built app asset. */ }
@@ -118,13 +154,18 @@ async function prune(cache, keep) {
   }
 }
 
-// Keep only this build's resumable stage. Never delete the active or a
-// waiting copy here: both have a completion record until activation.
+// Keep the active and waiting copies intact until their replacement commits.
 async function discardOtherStages() {
   for (const name of await caches.keys()) {
     if (name !== CACHE && name.startsWith(PREFIX) && !await caches.match(META, { cacheName: name })) {
       await caches.delete(name)
     }
+  }
+}
+
+async function retireVersions(active) {
+  for (const name of await caches.keys()) {
+    if (name.startsWith(PREFIX) && name !== CACHE && name !== active) await caches.delete(name)
   }
 }
 
@@ -150,19 +191,36 @@ function confirmSave(port) {
 // Additions are staged alongside existing files. Until META commits, fetch
 // serves only the previous set. Shrinking a copy needs no network or second
 // copy of the shared files. The lock also orders upgrades and tab removals.
-async function save(parts, previous, port) {
+async function save(parts, previous, port, cleanupOnly = false) {
   const changing = () => port && (!self.registration.active || self.registration.installing || self.registration.waiting)
   if (changing()) throw new Error('Update in progress')
   const current = await record(CACHE)
   const old = committedUrls(current)
-  const reuse = new Map(previous?.entries.map(e => [e.url, e.sha]))
-  const list = entries.filter(e => selected(e, parts))
-  const total = list.reduce((n, e) => n + e.bytes, 0)
+  if (cleanupOnly && !current) throw new Error('Missing offline copy')
   if (port) {
     await confirmSave(port)
     if (changing()) throw new Error('Worker unavailable')
   }
   const cache = await caches.open(CACHE)
+  // A rejected deletion must not be reported as a rollback, or fail a
+  // complete replacement install. Retry against the latest commit, even if
+  // a different tab changed the selection. No downloads or quota for a put.
+  async function cleanup(keep) {
+    try {
+      await prune(cache, keep)
+      if (port && !changing()) await discardOtherStages()
+      if (previous) await retireVersions(previous.name)
+    } catch { return { type: 'saved', cleanupPending: true } }
+    return { type: 'saved' }
+  }
+  if (cleanupOnly) return cleanup(old)
+
+  // A cached Response carries its old headers as well as its body. Bypass
+  // both Cache Storage and conditional HTTP reuse when that policy changes.
+  const policyChanged = previous && previous.policy !== PRECACHE.policy
+  const reuse = new Map(policyChanged ? [] : previous?.entries.map(e => [e.url, e.sha]))
+  const list = entries.filter(e => selected(e, parts))
+  const total = list.reduce((n, e) => n + e.bytes, 0)
   // The selection may have shrunk since this same build last failed to
   // install. Drop stale extras even if the retry itself will fail again.
   if (previous && !current) await prune(cache, urls(list))
@@ -176,7 +234,7 @@ async function save(parts, previous, port) {
         if (!await cache.match(entry.url)) {
           const hit = entry.sha === reuse.get(entry.url)
             ? await caches.match(entry.url, { cacheName: previous.name }) : null
-          await cache.put(entry.url, hit ?? await fetchOne(entry))
+          await cache.put(entry.url, hit ?? await fetchOne(entry, policyChanged))
         }
         done += entry.bytes
         if (port) {
@@ -190,7 +248,7 @@ async function save(parts, previous, port) {
     // Wait for all writers before rollback, including those already fetching.
     await Promise.all(Array.from({ length: 4 }, work))
     if (failed || changing()) throw new Error('Offline save interrupted')
-    const meta = { version: PRECACHE.version, parts, entries: list }
+    const meta = { version: PRECACHE.version, policy: PRECACHE.policy, parts, entries: list }
     await cache.put(META, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }))
     approved = Promise.resolve(urls(list))
   } catch (err) {
@@ -200,8 +258,7 @@ async function save(parts, previous, port) {
     // be reused by the browser's next automatic update attempt.
     throw err
   }
-  await prune(cache, await approved)
-  if (port && !changing()) await discardOtherStages()
+  return cleanup(await approved)
 }
 
 async function install() {
@@ -210,6 +267,9 @@ async function install() {
   // knows the selection. Do not download the full app while awaiting it.
   if (!self.registration.active) return
   await discardOtherStages()
+  // CacheStorage.keys() is in creation order. Activation leaves only the
+  // active cache; any later completed copies are waiting replacements.
+  // Stage against that first commit and retire the others only on success.
   for (const name of await caches.keys()) {
     if (!name.startsWith(PREFIX)) continue
     const previous = await record(name)
@@ -228,9 +288,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil(lock(async () => {
-    for (const name of await caches.keys()) {
-      if (name.startsWith(PREFIX) && name !== CACHE) await caches.delete(name)
-    }
+    await retireVersions()
     await self.clients.claim()
   }))
 })
@@ -252,9 +310,9 @@ self.addEventListener('message', event => {
   if (!parts || progress !== null) { reply({ type: 'error' }); return }
   progress = 0
   announce('saving')
-  event.waitUntil(lock(() => save(parts, null, port)).then(() => {
+  event.waitUntil(lock(() => save(parts, null, port, event.data.cleanupOnly === true)).then(result => {
     progress = null
-    reply({ type: 'saved' })
+    reply(result)
     announce('saved')
   }, () => {
     progress = null

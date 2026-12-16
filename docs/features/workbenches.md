@@ -2,6 +2,8 @@
 
 Both tools take pasted text or one UTF-8 file through the shared **Input text** field (4 MiB file limit). Browser text fields normalise line endings to LF. Character budgets below count UTF-16 code units. Only the open tab holds drafts, history and results. Clear or leave the tool to release them. Copy, download and handoff require a user action.
 
+If a file contains invalid UTF-8, the editor keeps the current draft and download. Open the original in **Text encoding** to choose a different decoder. Opening a valid replacement asks before discarding manual edits.
+
 ## CSV editor · `#/csv-editor`
 
 Open a table or choose **Start a blank table**. Detection compares commas, tabs, semicolons and pipes outside quoted cells. Check the displayed delimiter and override it if the preview is wrong. A leading BOM is ignored. Quoted line breaks, doubled quotes, blank records, trailing empty fields, leading zeroes and Unicode stay in the table. A final line ending terminates the last record. Uneven records are flagged and padded on the right to the widest record. Broken quoting stops the entire import and identifies the record and column, counting the first record as 1.
@@ -20,4 +22,6 @@ Keys stay in source order, including repeated keys, and number spellings are pre
 
 Limits: 2,000,000 input characters, 50,000 values including containers, 100 nested containers and 4,000,000 output characters. A dedicated worker handles validation, formatting and the tree model. **Cancel** terminates it. Copy text and download use the complete output, including for results larger than the shared 1 MiB text preview.
 
-The output is `application/json`. `records.json` marks a candidate for **CSV ↔ JSON**: a non-empty array of flat objects with at least one key, no repeated keys or flagged numbers, at most 200,000 cells including headers after expansion, and at most 2,000,000 output characters. Other results are `document.json`. The workbench records this check on the result Blob. It survives a direct rename or a rename-only recipe. After packing and unpacking a ZIP, run the workbench again to verify the extracted JSON before conversion. CSV conversion treats missing and null values as empty cells, and can normalise numeric spelling.
+The output is `application/json`. `records.json` marks a candidate for **CSV ↔ JSON**: a non-empty array of flat objects with at least one key, no repeated keys or flagged numbers, at most 200,000 cells including headers after expansion, and at most 2,000,000 output characters. Other results are `document.json`. The workbench records this check on the result Blob. It survives a direct rename or a rename-only recipe. After packing and unpacking a ZIP, run the workbench again to verify the extracted JSON before conversion.
+
+**CSV ↔ JSON** reads flat records in source order, rejects repeated keys and preserves number spellings, including exponents. Missing and null values become empty cells. Formula protection still prefixes signed values on CSV export.

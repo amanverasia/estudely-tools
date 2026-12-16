@@ -11,7 +11,9 @@ export type Part = typeof PARTS[number]
 export type Engine = 'writer' | 'qpdf' | 'renderer' | 'ocr'
 export type SizeRow = { groups: Part[]; bytes: number; engine?: Engine; saved?: boolean }
 export type UpdateState = 'installing' | 'waiting' | 'failed'
-type Inventory = { parts: Part[]; rows: SizeRow[]; interrupted?: boolean; update?: UpdateState }
+type Inventory = { parts: Part[]; rows: SizeRow[]; interrupted?: boolean; cleanupPending?: boolean; update?: UpdateState }
+type ObserveRegistration = (reg?: ServiceWorkerRegistration) => void
+type SaveIntent = 'create' | 'edit' | 'cleanup'
 export type OfflineState =
   | { kind: 'unsupported' }
   | { kind: 'off'; orphaned?: boolean }
@@ -19,6 +21,10 @@ export type OfflineState =
   | ({ kind: 'ready' } & Inventory)
   | { kind: 'error' }
   | ({ kind: 'missing' } & Partial<Inventory>)
+
+export function sameSelection(a: Part[], b: Part[]) {
+  return a.length === b.length && a.every(part => b.includes(part))
+}
 
 /** The groups on a row are alternatives. Each static file is counted once,
  * even when two selected collections both need the same chunk or engine. */
@@ -55,9 +61,12 @@ export async function offlineSizes(): Promise<SizeRow[]> {
 }
 
 export function offlineSupported(): boolean {
-  return typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof caches !== 'undefined'
-    && typeof BroadcastChannel !== 'undefined' && typeof MessageChannel !== 'undefined'
-    && (typeof isSecureContext === 'undefined' || isSecureContext)
+  // In restricted contexts even accessing these properties can throw.
+  try {
+    return typeof navigator !== 'undefined' && !!navigator.serviceWorker && !!globalThis.caches
+      && typeof BroadcastChannel === 'function' && typeof MessageChannel === 'function'
+      && (typeof isSecureContext === 'undefined' || isSecureContext)
+  } catch { return false }
 }
 
 function ours(reg: ServiceWorkerRegistration) {
@@ -78,7 +87,7 @@ function pageAction<T>(action: () => Promise<T>): Promise<T> {
 
 // A dedicated port ties success or failure to this tab's own request. A
 // stopped worker, broken update or lost reply must not leave a busy UI forever.
-function request<T>(worker: ServiceWorker, message: { type: 'inspect' } | { type: 'save'; parts: Part[] },
+function request<T>(worker: ServiceWorker, message: { type: 'inspect' } | { type: 'save'; parts: Part[]; cleanupOnly: boolean },
   progress?: (percent: number) => void) {
   return new Promise<T>((resolve, reject) => {
     const { port1, port2 } = new MessageChannel()
@@ -90,7 +99,7 @@ function request<T>(worker: ServiceWorker, message: { type: 'inspect' } | { type
       if (data?.type === 'confirm' && message.type === 'save') {
         // Even after unregister(), an old worker can still control this tab.
         // Check the live registration, not the controller or a cached handle.
-        void navigator.serviceWorker.getRegistration('/').then(
+        void Promise.resolve().then(() => navigator.serviceWorker.getRegistration('/')).then(
           reg => port1.postMessage({ type: reg?.active === worker && ours(reg) ? 'confirmed' : 'stale' }),
           () => port1.postMessage({ type: 'stale' }),
         )
@@ -109,16 +118,19 @@ function request<T>(worker: ServiceWorker, message: { type: 'inspect' } | { type
 
 /** Check the active worker's commit and all selected cache keys, not just
  * cache names: an interrupted or evicted copy can leave the name behind. */
-export async function offlineState(): Promise<OfflineState> {
+export async function offlineState(observe?: ObserveRegistration): Promise<OfflineState> {
   if (!offlineSupported()) return { kind: 'unsupported' }
   try {
-    const reg = await navigator.serviceWorker.getRegistration('/')
+    const found = await navigator.serviceWorker.getRegistration('/')
+    const reg = found && ours(found) ? found : undefined
+    observe?.(reg)
     // A tab may have closed between unregistering and deleting its caches.
-    if (!reg || !ours(reg)) return (await ourCaches()).length ? { kind: 'off', orphaned: true } : { kind: 'off' }
+    if (!reg) return (await ourCaches()).length ? { kind: 'off', orphaned: true } : { kind: 'off' }
     if (!reg.active) return { kind: 'downloading', percent: null }
     const state = await request<OfflineState>(reg.active, { type: 'inspect' }).catch(() => ({ kind: 'missing' } as const))
     if (state.kind !== 'ready' && state.kind !== 'missing') return state
-    const update = reg.waiting ? 'waiting' : reg.installing ? 'installing' : (await ourCaches()).length > 1 ? 'failed' : undefined
+    const staged = !reg.waiting && !reg.installing && (await ourCaches()).length > 1
+    const update = reg.waiting ? 'waiting' : reg.installing ? 'installing' : staged ? 'failed' : undefined
     return { ...state, update }
   } catch { return { kind: 'unsupported' } }
 }
@@ -142,7 +154,7 @@ function activated(reg: ServiceWorkerRegistration): Promise<ServiceWorker> {
 /** Only called by a save button. The first registration starts empty;
  * additions, repairs and removals reuse the same active worker. */
 export async function enableOffline(report: (s: OfflineState) => void, selection: readonly Part[] = FULL,
-  intent: 'create' | 'edit' = 'create'): Promise<OfflineState> {
+  intent: SaveIntent = 'create', observe?: ObserveRegistration): Promise<OfflineState> {
   const finish = (state: OfflineState) => { report(state); return state }
   if (!offlineSupported()) return finish({ kind: 'unsupported' })
   const parts = PARTS.filter(p => selection.includes(p))
@@ -150,71 +162,102 @@ export async function enableOffline(report: (s: OfflineState) => void, selection
     return finish({ kind: 'error' })
   }
   report({ kind: 'downloading', percent: 0 })
-  try { return finish(await pageAction(() => saveCopy(parts, intent, report))) }
+  try { return finish(await pageAction(() => saveCopy(parts, intent, report, observe))) }
   catch { return finish({ kind: 'error' }) }
 }
 
-async function saveCopy(parts: Part[], intent: 'create' | 'edit', report: (s: OfflineState) => void): Promise<OfflineState> {
+async function saveCopy(parts: Part[], intent: SaveIntent, report: (s: OfflineState) => void,
+  observe?: ObserveRegistration): Promise<OfflineState> {
   let fresh: ServiceWorkerRegistration | undefined
   try {
     let reg = await navigator.serviceWorker.getRegistration('/')
     if (!reg) {
       // A change/repair queued behind removal is not a new opt-in.
-      if (intent === 'edit') return offlineState()
+      if (intent !== 'create') return offlineState(observe)
       fresh = await navigator.serviceWorker.register(SW_URL, { scope: '/', updateViaCache: 'none' })
       reg = fresh
     }
-    if (!ours(reg) || (reg.active && (reg.installing || reg.waiting))) throw new Error('Worker unavailable')
+    if (!ours(reg)) throw new Error('Worker unavailable')
+    if (reg.active && (reg.installing || reg.waiting)) return offlineState(observe)
     const worker = await activated(reg)
-    await request(worker, { type: 'save', parts }, percent => report({ kind: 'downloading', percent }))
-    const state = await offlineState()
+    const result = await request<{ type: 'saved'; cleanupPending?: boolean }>(worker,
+      { type: 'save', parts, cleanupOnly: intent === 'cleanup' }, percent => report({ kind: 'downloading', percent }))
+    const state = await offlineState(observe)
     if (state.kind !== 'ready') throw new Error('Incomplete copy')
-    return state
+    return result.cleanupPending ? { ...state, cleanupPending: true } : state
   } catch {
     // A failed change must never unregister an existing worker or remove
     // another tab's working copy. A rejected first save has no committed files.
-    const state = await offlineState()
-    if (state.kind === 'ready') return { ...state, interrupted: true }
-    if (state.kind === 'off' && intent === 'edit') return state
+    const state = await offlineState(observe)
+    if (state.kind === 'unsupported') return state
+    if (state.kind === 'ready' || state.kind === 'missing') {
+      if (state.update === 'waiting' || state.update === 'installing') return state
+    }
+    if (state.kind === 'ready') {
+      // A lost reply can also follow a successful commit.
+      if (intent === 'cleanup' || sameSelection(parts, state.parts)) return state
+      return { ...state, interrupted: true }
+    }
+    if (state.kind === 'off' && intent !== 'create') return state
     if (fresh && (!fresh.active || (state.kind === 'missing' && state.parts?.length === 0))) {
       await fresh.unregister().catch(() => {})
+      observe?.()
       return { kind: 'error' }
     }
     return state.kind === 'missing' ? { ...state, interrupted: true } : { kind: 'error' }
   }
 }
 
-/** Observe automatic upgrades and explicit changes in other tabs. */
-export function watchUpdates(changed: () => void): () => void {
-  if (!offlineSupported()) return () => {}
+/** Follow the registration found by each status read, including after first
+ * save, removal and re-registration. Avoid a separate, racing lookup. */
+export function watchUpdates(changed: () => void) {
+  if (!offlineSupported()) return
   let stopped = false
-  const stops: (() => void)[] = []
+  let container: ServiceWorkerContainer | undefined
+  let channel: BroadcastChannel | undefined
+  let registration: ServiceWorkerRegistration | undefined
+  let worker: ServiceWorker | null | undefined
   const fire = () => { if (!stopped) changed() }
-  const follow = (sw: ServiceWorker | null) => {
-    if (!sw) return
-    sw.addEventListener('statechange', fire)
-    stops.push(() => sw.removeEventListener('statechange', fire))
+  // Attach immediately, even if the page is finishing its own save and
+  // would defer a status refresh until the operation completes.
+  const found = () => { observe(registration); fire() }
+  const observe: ObserveRegistration = reg => {
+    if (stopped) return
+    if (registration !== reg) {
+      registration?.removeEventListener('updatefound', found)
+      registration = reg
+      registration?.addEventListener('updatefound', found)
+    }
+    const next = reg?.installing ?? reg?.waiting
+    if (worker !== next) {
+      worker?.removeEventListener('statechange', fire)
+      worker = next
+      worker?.addEventListener('statechange', fire)
+    }
   }
-  const channel = new BroadcastChannel(CHANNEL)
-  channel.onmessage = ev => {
-    if (['saving', 'saved', 'save-failed', 'update-failed', 'removed'].includes(ev.data?.type)) fire()
+  const dispose = () => {
+    if (stopped) return
+    stopped = true
+    worker?.removeEventListener?.('statechange', fire)
+    registration?.removeEventListener?.('updatefound', found)
+    container?.removeEventListener?.('controllerchange', fire)
+    channel?.close()
   }
-  navigator.serviceWorker.addEventListener('controllerchange', fire)
-  stops.push(() => navigator.serviceWorker.removeEventListener('controllerchange', fire), () => channel.close())
-  void navigator.serviceWorker.getRegistration('/').then(reg => {
-    if (!reg || !ours(reg) || stopped) return
-    follow(reg.installing)
-    const found = () => { follow(reg.installing); fire() }
-    reg.addEventListener('updatefound', found)
-    stops.push(() => reg.removeEventListener('updatefound', found))
-  }, () => {})
-  return () => { stopped = true; for (const stop of stops) stop() }
+  try {
+    container = navigator.serviceWorker
+    container.addEventListener('controllerchange', fire)
+    channel = new BroadcastChannel(CHANNEL)
+    channel.onmessage = ev => {
+      if (['saving', 'saved', 'save-failed', 'update-failed', 'removed'].includes(ev.data?.type)) fire()
+    }
+    return { observe, dispose }
+  } catch { dispose() }
 }
 
 /** Unregister only this app's worker, and delete all its versions, including
  * interrupted upgrades. Notify other tabs after removal has finished. */
 export async function removeOffline(): Promise<void> {
-  if (!offlineSupported()) return
+  if (!offlineSupported()) throw new Error('Offline storage unavailable')
   const clear = async () => {
     for (const name of await ourCaches()) await caches.delete(name)
   }
@@ -224,7 +267,9 @@ export async function removeOffline(): Promise<void> {
     for (const reg of await navigator.serviceWorker.getRegistrations()) if (ours(reg)) await reg.unregister()
     if (navigator.locks) await navigator.locks.request(CHANNEL, () => navigator.locks.request(`${CHANNEL}-read`, clear))
     else await clear()
-    const channel = new BroadcastChannel(CHANNEL)
-    try { channel.postMessage({ type: 'removed' }) } finally { channel.close() }
+    try {
+      const channel = new BroadcastChannel(CHANNEL)
+      try { channel.postMessage({ type: 'removed' }) } finally { channel.close() }
+    } catch { /* Removal has already completed. */ }
   })
 }

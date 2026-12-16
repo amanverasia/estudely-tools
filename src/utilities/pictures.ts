@@ -1,7 +1,7 @@
 import { h } from '../dom'
 import { ValidationError } from '../lib/errors'
 import { radioField, textField } from '../ui/fields'
-import { bitmap, contain, context, encode, full, hint, num, row } from './pixels'
+import { bitmap, contain, context, encode, full, hint, num, row, type Size } from './pixels'
 import { type Run, type Setup, textOutput } from './types'
 
 export const stitch: Setup = ({ options }) => {
@@ -105,33 +105,67 @@ export async function palette({ files, signal, detail }: Run) {
 }
 
 interface Mark { kind: string; x: number; y: number; endX: number; endY: number; text: string }
-// A pair of sliding box filters also works in browsers without canvas.filter.
-function soften(g: CanvasRenderingContext2D, x: number, y: number, w: number, ht: number, radius: number) {
+
+// Keep just a window of horizontal sums. Accumulate premultiplied colour
+// and coverage together, rounding only when writing straight RGBA back.
+function* soften(g: CanvasRenderingContext2D, x: number, y: number, w: number, ht: number, radius: number) {
   const image = g.getImageData(x, y, w, ht)
-  const buf = new Uint8ClampedArray(image.data.length)
-  function pass(src: Uint8ClampedArray, dst: Uint8ClampedArray, lines: number, length: number, stride: number, step: number) {
-    for (let l = 0; l < lines; l++) for (let ch = 0; ch < 4; ch++) {
-      const at = l * stride + ch
-      const read = (i: number) => src[at + Math.min(length - 1, Math.max(0, i)) * step]!
-      let sum = 0
-      for (let i = -radius; i <= radius; i++) sum += read(i)
-      for (let i = 0; i < length; i++) {
-        dst[at + i * step] = sum / (2 * radius + 1)
-        sum += read(i + radius + 1) - read(i - radius)
+  const { data } = image
+  const side = 2 * radius + 1, stride = 4 * w
+  const rows = new Uint32Array(stride * side), columns = new Uint32Array(stride)
+  const horizontal = new Uint32Array(4)
+  const chunk = Math.max(1, Math.floor(262144 / (w + 2 * radius)))
+  for (let row = -radius; row < ht + radius; row++) {
+    // Repeat edge pixels. Once the window is full the output row is
+    // behind the input row, so it is safe to write into the same ImageData.
+    const start = Math.min(ht - 1, Math.max(0, row)) * stride
+    const oldest = ((row + radius) % side) * stride
+    horizontal.fill(0)
+    for (let col = -radius; col < w + radius; col++) {
+      const add = start + Math.min(w - 1, Math.max(0, col)) * 4
+      const drop = start + Math.max(0, col - side) * 4
+      const a = data[add + 3]!, b = col > radius ? data[drop + 3]! : 0
+      for (let ch = 0; ch < 3; ch++)
+        horizontal[ch] = horizontal[ch]! + data[add + ch]! * a - data[drop + ch]! * b
+      horizontal[3] = horizontal[3]! + a - b
+      if (col < radius) continue
+      const offset = 4 * (col - radius)
+      for (let ch = 0; ch < 4; ch++) {
+        const i = offset + ch
+        columns[i] = columns[i]! + horizontal[ch]! - rows[oldest + i]!
+        rows[oldest + i] = horizontal[ch]!
       }
     }
+    if (row >= radius) {
+      const out = (row - radius) * stride
+      for (let i = 0; i < stride; i += 4) {
+        const alpha = columns[i + 3]!
+        data[out + i + 3] = alpha / (side * side)
+        for (let ch = 0; ch < 3; ch++) data[out + i + ch] = data[out + i + 3] ? columns[i + ch]! / alpha : 0
+      }
+    }
+    if ((row + radius + 1) % chunk === 0 || row === ht + radius - 1) yield
   }
-  pass(image.data, buf, ht, w, 4 * w, 4)
-  pass(buf, image.data, w, ht, 4, 4 * w)
   g.putImageData(image, x, y)
 }
 
-function paintMark(g: CanvasRenderingContext2D, m: Mark) {
-  const { width, height } = g.canvas
+function* paintMark(g: CanvasRenderingContext2D, m: Mark, { width, height }: Size) {
   const x = Math.round(m.x * width / 100), y = Math.round(m.y * height / 100)
   const endX = Math.round(m.endX * width / 100), endY = Math.round(m.endY * height / 100)
   const dx = endX - x, dy = endY - y
   const line = Math.max(2, Math.min(width, height) / 150)
+  const sx = g.canvas.width / width, sy = g.canvas.height / height
+  if (m.kind === 'blur') {
+    // Pixel reads ignore the canvas transform. Project the source bounds
+    // and radius into the thumbnail, including for very narrow screenshots.
+    const left = Math.round(x * sx), top = Math.round(y * sy)
+    const right = Math.round(endX * sx), bottom = Math.round(endY * sy)
+    const radius = Math.round(Math.ceil(line * 2) * Math.min(sx, sy))
+    if (radius && left !== right && top !== bottom)
+      yield* soften(g, Math.min(left, right), Math.min(top, bottom), Math.abs(right - left), Math.abs(bottom - top), radius)
+    return
+  }
+  g.save(); g.scale(sx, sy)
   g.lineWidth = line; g.fillStyle = g.strokeStyle = '#de4226'
   if (m.kind === 'arrow') {
     const angle = Math.atan2(dy, dx)
@@ -144,7 +178,8 @@ function paintMark(g: CanvasRenderingContext2D, m: Mark) {
     g.font = `bold ${line * 5}px sans-serif`; g.textBaseline = 'top'; g.fillText(m.text, x, y)
   } else if (m.kind === 'highlight') {
     g.fillStyle = 'rgba(255,210,0,0.48)'; g.fillRect(x, y, dx, dy)
-  } else if (dx && dy) soften(g, Math.min(x, endX), Math.min(y, endY), Math.abs(dx), Math.abs(dy), Math.ceil(line * 2))
+  }
+  g.restore()
 }
 
 export const annotate: Setup = ({ options, changed, signal }) => {
@@ -158,23 +193,35 @@ export const annotate: Setup = ({ options, changed, signal }) => {
   options.append(mode.el, text.el, row(x, y, endX, endY), hint('Drag on the screenshot or enter percentages and choose Add mark. Blur is a visual effect; details may still be readable.'),
     h('div', { class: 'field-row' }, add, undo), status, board)
   const marks: Mark[] = []
-  let original: HTMLCanvasElement | undefined, generation = 0
-  function render(preview?: Mark) {
-    board.hidden = !original; add.disabled = !original; undo.disabled = !marks.length
-    status.textContent = original ? `${marks.length} marks` : ''
-    if (!original) return
+  let preview: { source: Size; original: HTMLCanvasElement; committed: CanvasRenderingContext2D } | undefined
+  let generation = 0
+  function paintThumbnail(g: CanvasRenderingContext2D, m: Mark) {
+    const work = paintMark(g, m, preview!.source)
+    while (!work.next().done) { /* The thumbnail is bounded to 640 × 480. */ }
+  }
+  function render(draft?: Mark) {
+    board.hidden = !preview; add.disabled = !preview; undo.disabled = !marks.length
+    status.textContent = preview ? `${marks.length} marks` : ''
+    if (!preview) return
     const g = board.getContext('2d')!
-    g.clearRect(0, 0, board.width, board.height); g.drawImage(original, 0, 0)
-    for (const m of marks) paintMark(g, m)
-    if (preview) paintMark(g, preview)
+    g.clearRect(0, 0, board.width, board.height); g.drawImage(preview.committed.canvas, 0, 0)
+    if (draft) paintThumbnail(g, draft)
   }
   const mark = () => ({ kind: mode.get(), x: x.get(), y: y.get(), endX: endX.get(), endY: endY.get(), text: text.get() })
   add.onclick = () => {
-    if (![x, y, endX, endY].every(f => f.input.reportValidity())) return
-    if (marks.length >= 100) { status.textContent = 'Use at most 100 marks per run.'; return }
-    marks.push(mark()); changed(); render()
+    if (!preview || ![x, y, endX, endY].every(f => f.input.reportValidity())) return
+    if (marks.length >= 100) { render(); status.textContent = 'Use at most 100 marks per run.'; return }
+    const next = mark()
+    paintThumbnail(preview.committed, next)
+    marks.push(next); changed(); render()
   }
-  undo.onclick = () => { marks.pop(); changed(); render() }
+  undo.onclick = () => {
+    if (!preview || !marks.pop()) return
+    const { committed, original } = preview
+    committed.clearRect(0, 0, board.width, board.height); committed.drawImage(original, 0, 0)
+    for (const m of marks) paintThumbnail(committed, m)
+    changed(); render()
+  }
   function point(e: PointerEvent, start = false) {
     const rect = board.getBoundingClientRect()
     const coord = (d: number) => Math.min(100, Math.max(0, d * 100)).toFixed(1)
@@ -191,27 +238,45 @@ export const annotate: Setup = ({ options, changed, signal }) => {
     if (board.hasPointerCapture(e.pointerId)) { point(e); add.click() }
   })
   board.addEventListener('pointercancel', () => render())
+  function reset() {
+    generation++
+    if (preview) preview.original.width = preview.committed.canvas.width = 0
+    marks.length = 0; preview = undefined; board.width = 0; render()
+  }
+  signal.addEventListener('abort', reset, { once: true })
   return {
     selection(files) {
-      const mine = ++generation
-      marks.length = 0; original = undefined; board.width = 0; render()
+      reset()
       if (!files[0]) return
+      const mine = generation
       void bitmap(files[0], signal).then(src => {
         try {
           if (mine !== generation) return
-          original = thumbnail(src, 'Original')
+          const original = thumbnail(src, 'Original')
+          preview = { source: { width: src.width, height: src.height }, original, committed: full(original) }
           board.width = original.width; board.height = original.height; render()
         } finally { src.close() }
       }).catch(() => { if (mine === generation && !signal.aborted) status.textContent = 'Cannot preview this image.' })
     },
     async run(ctx) {
       if (!marks.length) throw new ValidationError('Add at least one mark to the screenshot first.')
+      const edits = marks.slice()
       const src = await bitmap(ctx.files[0]!, ctx.signal)
+      let g: CanvasRenderingContext2D
+      try { g = full(src) } finally { src.close() }
       try {
-        const g = full(src)
-        for (const m of marks) paintMark(g, m)
-        return [{ name: 'annotated.png', bytes: await encode(g.canvas, 'png'), type: 'image/png' }]
-      } finally { src.close() }
+        for (const m of edits) {
+          ctx.signal.throwIfAborted()
+          const work = paintMark(g, m, g.canvas)
+          while (!work.next().done) {
+            await new Promise(resolve => setTimeout(resolve, 0))
+            ctx.signal.throwIfAborted()
+          }
+        }
+        const bytes = await encode(g.canvas, 'png')
+        ctx.signal.throwIfAborted()
+        return [{ name: 'annotated.png', bytes, type: 'image/png' }]
+      } finally { g.canvas.width = 0 }
     },
   }
 }

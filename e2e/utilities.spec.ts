@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { loadImage } from '@napi-rs/canvas'
 import { expect, test, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
@@ -172,7 +173,7 @@ test('paste JSON → CSV → stats preserves text, signed numbers and in-tab res
   await expect(result(page)).toHaveValue(/Mean: 6\b/)
 })
 
-test('cancelling a replacement text file keeps the edited draft and the previous download', async ({ page }) => {
+test('invalid UTF-8 or cancelling a replacement text file keeps the edited draft and previous download', async ({ page }) => {
   await openTool(page, 'case')
   const picker = page.locator('.drop input')
   await picker.setInputFiles({ name: 'original.txt', mimeType: 'text/plain', buffer: Buffer.from('original') })
@@ -181,10 +182,16 @@ test('cancelling a replacement text file keeps the edited draft and the previous
   await run(page)
   const download = page.locator('.results a.download')
   const previous = await download.getAttribute('href')
+  await picker.setInputFiles({ name: `${LEAK_MARKER}.txt`, mimeType: 'text/plain', buffer: Buffer.from([0xe9]) })
+  await expect(status(page)).toContainText('Text encoding')
+  await expect(status(page)).not.toContainText(LEAK_MARKER)
+  await expect(input(page)).toHaveValue('edited draft')
+  await expect(page.locator('.files .name')).toHaveText('original.txt')
+  await expect(download).toHaveAttribute('href', previous!)
   // Deliver the pending read after Escape, independent of the machine's disk speed.
   await page.evaluate(() => {
-    File.prototype.text = () => new Promise(resolve => {
-      document.addEventListener('finish-read', () => resolve('replacement'), { once: true })
+    File.prototype.arrayBuffer = () => new Promise(resolve => {
+      document.addEventListener('finish-read', () => resolve(new TextEncoder().encode('replacement').buffer), { once: true })
     })
   })
   await picker.setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('replacement') })
@@ -282,6 +289,34 @@ test('split → rejoin → ZIP preserves arbitrary binary data', async ({ page }
   await useResult(page, 'zip')
   const out = await runAndDownload(page)
   expect(Buffer.from(Object.values(readZip(out.path))[0]!)).toEqual(readFileSync(photo))
+})
+
+test('split file ZIP parts fit on disk under their download names and can be rejoined', async ({ page }) => {
+  await openTool(page, 'split-file')
+  await page.locator('.drop input').setInputFiles({
+    name: 'a'.repeat(246) + '.txt', mimeType: 'text/plain', buffer: Buffer.from('ABCD'),
+  })
+  await choose(page, 'Unit', 'Bytes')
+  await page.getByLabel('Part size').fill('2')
+  const zip = await runAndDownload(page)
+  const entries = readZip(zip.path)
+  const base = 'a'.repeat(243) + '.txt'
+  const names = Object.keys(entries)
+  expect(names).toEqual([`${base}.part001`, `${base}.part002`])
+  const links = page.locator('.results a.download')
+  expect(await links.evaluateAll(els => els.map(el => el.getAttribute('download')))).toEqual(names)
+  // A ZIP can be readable in memory even when its entries cannot be created on disk.
+  const paths = names.map(name => {
+    const path = join(dirname(zip.path), name)
+    writeFileSync(path, entries[name]!)
+    return path
+  })
+  await openTool(page, 'join-files')
+  await expect(page.getByLabel('Output name (optional)')).toBeVisible()
+  await selectFiles(page, paths)
+  const joined = await runAndDownload(page)
+  await expect(page.locator('.results a.download')).toHaveAttribute('download', base)
+  expect(readFileSync(joined.path, 'utf8')).toBe('ABCD')
 })
 
 test('Gujarati image OCR → editable text', async ({ page }) => {

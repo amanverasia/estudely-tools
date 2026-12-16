@@ -28,8 +28,9 @@ function wrapField(label: string, control: HTMLElement, hint?: string): HTMLElem
 // representable (ui/fields radioField always has one checked).
 function radioControl(field: FormFieldInfo, current: string | undefined): { el: HTMLElement; control: Control } {
   const group = `ff${++uid}`
-  const radios = (field.options ?? []).map(opt => {
-    const input = h('input', { type: 'radio', name: group, value: opt, checked: opt === current })
+  const radios = (field.options ?? []).map((opt, i) => {
+    const value = field.exportValues?.[i] ?? opt
+    const input = h('input', { type: 'radio', name: group, value, checked: value === current })
     return { input, label: h('label', { class: 'choice' }, input, h('span', {}, opt)) }
   })
   const el = h('fieldset', { class: 'field radio-group' }, h('legend', {}, field.name), h('div', { class: 'choices' }, ...radios.map(r => r.label)))
@@ -43,19 +44,20 @@ function radioControl(field: FormFieldInfo, current: string | undefined): { el: 
 }
 
 function multiControl(field: FormFieldInfo, current: string[]): { el: HTMLElement; control: Control } {
-  const boxes = (field.options ?? []).map(opt => {
-    const input = h('input', { type: 'checkbox', value: opt, checked: current.includes(opt) })
+  const boxes = (field.options ?? []).map((opt, i) => {
+    const value = field.exportValues?.[i] ?? opt
+    const input = h('input', { type: 'checkbox', value, checked: current.includes(value) })
     return { input, label: h('label', { class: 'choice' }, input, h('span', {}, opt)) }
   })
   const el = h('fieldset', { class: 'field radio-group' }, h('legend', {}, field.name), h('div', { class: 'choices' }, ...boxes.map(b => b.label)))
-  const initial = boxes.filter(b => b.input.checked).map(b => b.input.value).join('\u0000')
+  const initial = boxes.map(b => b.input.checked)
   return {
     el,
     control: {
       name: field.name,
       read: () => {
-        const picked = boxes.filter(b => b.input.checked).map(b => b.input.value)
-        return picked.join('\u0000') !== initial ? picked : undefined
+        if (boxes.every((b, i) => b.input.checked === initial[i])) return undefined
+        return boxes.filter(b => b.input.checked).map(b => b.input.value)
       },
     },
   }
@@ -67,14 +69,18 @@ function buildControl(field: FormFieldInfo): { el: HTMLElement; control: Control
   const list = Array.isArray(field.value) ? field.value : field.value !== undefined ? [String(field.value)] : []
   switch (field.type) {
     case 'text': {
+      // Compare with the initialized control: browsers normalize line endings
+      // in textareas and remove them altogether in single-line inputs.
       if (field.multiline) {
-        const area = h('textarea', { rows: 3 })
+        const area = h('textarea', { rows: 3, autocomplete: 'off', spellcheck: 'false' })
         area.value = str
+        const initial = area.value
         const el = wrapField(field.name, area)
-        return { el, control: { name: field.name, read: () => (area.value !== str ? area.value : undefined) } }
+        return { el, control: { name: field.name, read: () => (area.value !== initial ? area.value : undefined) } }
       }
       const f = textField(field.name, { value: str })
-      return { el: f.el, control: { name: field.name, read: () => (f.get() !== str ? f.get() : undefined) } }
+      const initial = f.get()
+      return { el: f.el, control: { name: field.name, read: () => (f.get() !== initial ? f.get() : undefined) } }
     }
     case 'checkbox': {
       const initial = field.value === true

@@ -1,4 +1,5 @@
 import { PDFArray, PDFDict, type PDFDocument, PDFHexString, PDFName, type PDFPage, PDFRef, PDFStream, PDFString, type PDFObject } from 'pdf-lib'
+import { omitUnusedXObjects } from './pdf-page-resources'
 
 // What a source PDF carries that an operation can lose or invalidate.
 // Everything here is read from the bytes in memory; nothing leaves the browser.
@@ -13,8 +14,10 @@ export interface SafetyReport {
   signed: boolean
   /** A JavaScript or Launch action anywhere in the file (links, open action, document scripts). */
   hasScripts: boolean
-  /** Embedded files: a name tree of attachments or a file-attachment annotation. */
+  /** Embedded files: a name tree, associated files or a file-attachment annotation. */
   hasAttachments: boolean
+  /** Images or forms that may be shared across pages in a multipage document. */
+  hasPageXObjects?: boolean
   /** Accessibility tagging (a structure tree). */
   hasTags: boolean
   /** Optional content (layers). */
@@ -43,6 +46,11 @@ function annotsOf(page: PDFDict): PDFDict[] {
   return out
 }
 
+function hasPageXObjects(page: PDFPage): boolean {
+  try { return !!page.node.Resources()?.lookupMaybe(PDFName.XObject, PDFDict)?.keys().length }
+  catch { return true } // uncertain resources should not prevent intake
+}
+
 // Where an annotation's internal destination lives, if it has one.
 function destHolder(a: PDFDict): { holder: PDFDict; key: PDFName; dest: PDFObject | undefined } | null {
   if (a.has(N('Dest'))) return { holder: a, key: N('Dest'), dest: a.lookup(N('Dest')) }
@@ -69,17 +77,20 @@ export function inspectDoc(doc: PDFDocument): SafetyReport {
   const cat = doc.catalog
   const r: SafetyReport = {
     hasForm: false, internalLinks: 0, hasOutline: cat.has(N('Outlines')), signed: false,
-    hasScripts: false, hasAttachments: !!cat.lookupMaybe(N('Names'), PDFDict)?.has(N('EmbeddedFiles')),
+    hasScripts: false, hasAttachments: cat.has(N('AF')) || !!cat.lookupMaybe(N('Names'), PDFDict)?.has(N('EmbeddedFiles')),
     hasTags: cat.has(N('StructTreeRoot')), hasLayers: cat.has(N('OCProperties')), hasXfa: false, hasPageLabels: cat.has(N('PageLabels')),
   }
   const form = cat.lookupMaybe(N('AcroForm'), PDFDict)
   r.hasXfa = !!form?.has(N('XFA'))
   const fields = form?.lookupMaybe(N('Fields'), PDFArray)
   if (fields && fields.size() > 0) r.hasForm = true
-  for (const page of doc.getPages()) {
+  const pages = doc.getPages()
+  for (const page of pages) {
+    if (pages.length > 1 && !r.hasPageXObjects && hasPageXObjects(page)) r.hasPageXObjects = true
+    if (page.node.has(N('AF'))) r.hasAttachments = true
     for (const a of annotsOf(page.node)) {
       if (isName(a.lookup(N('Subtype')), 'Widget')) r.hasForm = true
-      if (isName(a.lookup(N('Subtype')), 'FileAttachment')) r.hasAttachments = true
+      if (a.has(N('AF')) || isName(a.lookup(N('Subtype')), 'FileAttachment')) r.hasAttachments = true
       if (destHolder(a)) r.internalLinks++
     }
   }
@@ -101,14 +112,14 @@ export function inspectDoc(doc: PDFDocument): SafetyReport {
 // one loaded document, and relink() re-aims internal links whose target page
 // is among the copied pages; links to pages that are not copied are dropped):
 //   - page: /AA (open/close actions), /B (article beads, which chain to beads
-//     on other pages);
+//     on other pages), file attachments and /AF (associated files);
 //   - annotation: /P (back-pointer to its page), /Dest and GoTo /A, /AA
 //     (additional actions), /Next on its action (chained actions), an /A of
 //     any type that can name pages, fields or annotations, and /Parent, /IRT
 //     or /Popup unless they point at an annotation on the same page. A form
 //     widget's /Parent is its field, whose /Kids are widgets on other pages:
 //     the output has no AcroForm, so widgets keep only their appearance.
-// assertNoOrphanPages() (pdf-ops) is the backstop for any chain missed here.
+// dropOrphanPages() is the backstop for page references missed here.
 export interface CopyGuard { restore(): void; relink(copied: PDFPage[]): void }
 
 // Actions that cannot reach another page, field or annotation of this file.
@@ -155,20 +166,41 @@ export function neutraliseForCopy(src: PDFDocument, keep: number[]): CopyGuard {
   const firstPos = new Map<PDFRef, number>()
   keep.forEach((idx, pos) => { const p = pages[idx]; if (p && !firstPos.has(p.ref)) firstPos.set(p.ref, pos) })
   const undo: (() => void)[] = []
-  const take = (d: PDFDict, key: string) => {
-    const v = d.get(N(key))
+  const take = (d: PDFDict, key: string | PDFName) => {
+    const k = typeof key === 'string' ? N(key) : key
+    const v = d.get(k)
     if (v === undefined) return
-    d.delete(N(key))
-    undo.push(() => d.set(N(key), v))
+    d.delete(k)
+    undo.push(() => d.set(k, v))
   }
   const links: { pos: number; annotIndex: number; key: 'Dest' | 'A'; targetPos: number; rest: PDFObject[] }[] = []
-  const seenPages = new Set<PDFRef>()
+  const selected: PDFPage[] = []
   keep.forEach((idx, pos) => {
     const page = pages[idx]
-    if (!page) return
-    if (!seenPages.has(page.ref)) { seenPages.add(page.ref); take(page.node, 'AA'); take(page.node, 'B') }
-    const arr = page.node.lookupMaybe(N('Annots'), PDFArray)
+    if (!page || firstPos.get(page.ref) !== pos) return
+    selected.push(page)
+    take(page.node, 'AA')
+    take(page.node, 'B')
+    take(page.node, 'AF')
+    let arr = page.node.Annots()
     if (!arr) return
+    // Filter before computing sibling refs and link positions. A popup or
+    // reply must not pull an omitted attachment back through /Parent or /IRT.
+    // Replace the array on this page only; even /Annots can be shared.
+    const retained = arr.asArray().filter(ref => {
+      const annot = src.context.lookup(ref)
+      if (!(annot instanceof PDFDict)) return true
+      const subtype = annot.lookup(N('Subtype'))
+      if (isName(subtype, 'FileAttachment')) return false
+      const parent = isName(subtype, 'Popup') ? annot.lookup(N('Parent')) : undefined
+      return !(parent instanceof PDFDict && isName(parent.lookup(N('Subtype')), 'FileAttachment'))
+    })
+    if (retained.length !== arr.size()) {
+      take(page.node, 'Annots')
+      if (!retained.length) return
+      arr = src.context.obj(retained)
+      page.node.set(N('Annots'), arr)
+    }
     const siblings = new Set<PDFRef>()
     for (let i = 0; i < arr.size(); i++) { const r = arr.get(i); if (r instanceof PDFRef) siblings.add(r) }
     for (let i = 0; i < arr.size(); i++) {
@@ -176,6 +208,7 @@ export function neutraliseForCopy(src: PDFDocument, keep: number[]): CopyGuard {
       if (!a) continue
       take(a, 'P')
       take(a, 'AA')
+      take(a, 'AF')
       for (const k of SIBLING_KEYS) {
         const v = a.get(N(k))
         if (v !== undefined && !(v instanceof PDFRef && siblings.has(v))) take(a, k)
@@ -193,11 +226,14 @@ export function neutraliseForCopy(src: PDFDocument, keep: number[]): CopyGuard {
       const act = a.lookupMaybe(N('A'), PDFDict)
       if (act) {
         const s = act.lookup(N('S'))
-        if (s instanceof PDFName && SAFE_ACTIONS.has(s.decodeText())) take(act, 'Next')
+        // A GoTo action can also reach the file spec of an omitted attachment.
+        const file = act.lookup(N('F'))
+        if (s instanceof PDFName && SAFE_ACTIONS.has(s.decodeText()) && !(file instanceof PDFDict && file.has(N('EF')))) take(act, 'Next')
         else take(a, 'A')
       }
     }
   })
+  if (selected.length < pages.length) omitUnusedXObjects(selected, take)
   return {
     restore() { for (const u of undo.reverse()) u() },
     relink(copied) {

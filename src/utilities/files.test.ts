@@ -122,6 +122,32 @@ describe('local file operations', () => {
     expect(() => split(new File([new Uint8Array(1001)], 'many'), 1)).toThrow(ValidationError)
   })
 
+  it.each([
+    ['a'.repeat(243), 'a'.repeat(243)],
+    ['a'.repeat(244), 'a'.repeat(243)],
+    ['頁'.repeat(80) + '📄', '頁'.repeat(80)],
+  ])('reserves space for .txt and every part number at the byte boundary (case %#)', async (stem, expected) => {
+    const parts = split(new File(['ABCD'], `${stem}.txt`), 2).map(asFile)
+    expect(parts.map(f => f.name)).toEqual([`${expected}.txt.part001`, `${expected}.txt.part002`])
+    const joined = asFile(join(parts, ''))
+    expect(joined.name).toBe(`${expected}.txt`)
+    expect(await joined.text()).toBe('ABCD')
+  })
+
+  it('reserves four digits for every part in a 1,000-file split', () => {
+    const names = split(new File([new Uint8Array(1000)], 'a'.repeat(243) + '.bin'), 1).map(f => f.name)
+    expect(new Set(names).size).toBe(1000)
+    expect(names[0]).toBe('a'.repeat(242) + '.bin.part0001')
+    expect(names.at(-1)).toBe('a'.repeat(242) + '.bin.part1000')
+  })
+
+  it('keeps the inferred Join name consistent if shortening exposes a trailing space', () => {
+    const stem = 'a'.repeat(246)
+    const parts = split(new File(['AB'], `${stem} tail`), 1).map(asFile)
+    expect(parts[0]!.name).toBe(`${stem}.part001`)
+    expect(join(parts, '').name).toBe(stem)
+  })
+
   it('compares across a slice boundary and distinguishes a prefix from a byte difference', async () => {
     const bytes = new Uint8Array(MiB)
     const left = new File([bytes, 'a'], 'left')

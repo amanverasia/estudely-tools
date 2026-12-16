@@ -1,5 +1,6 @@
 import { h } from '../../dom'
 import { abortable } from '../../lib/abortable'
+import { withBatchPdf } from '../../lib/batch-pdf'
 import { CancelledError } from '../../lib/errors'
 import { outName } from '../../lib/names'
 import { ocrEngine, recognise, stopOcrEngine, type OcrLanguage } from '../../lib/ocr-engine'
@@ -7,12 +8,13 @@ import { countDropped, linesFromBlocks, MIN_CONFIDENCE, type TessBlock } from '.
 import { applyCorrections, findMatches, pageText, pagesToText } from '../../lib/ocr-text'
 import { parsePageList } from '../../lib/pages'
 import type { OcrPage } from '../../lib/pdf-ocr'
-import { openPdf, renderPageImage, warmRenderer } from '../../lib/render'
+import { renderPageImage, warmRenderer } from '../../lib/render'
 import { rotateImageBlob } from '../../lib/scan-image'
 import { offlineState } from '../../offline'
 import { radioField } from '../../ui/fields'
 import { ocrLanguageField } from '../../ui/ocr-language'
 import { pageSelect } from '../../ui/page-select'
+import '../../ui/batch-thumbnails.css'
 import type { ToolDef } from '../types'
 
 // OCR (#22). Pages are rendered with pdf.js on the main thread (as PDF to
@@ -236,7 +238,7 @@ const def: ToolDef<OcrOptions> = {
     const existing = radioField<OcrOptions['existing']>('Pages that already have text', [['skip', 'Skip them'], ['all', 'Read them too']], 'skip',
       `Pages with ${MIN_TEXT_CHARS} or more characters of selectable text usually need no OCR; reading them again can add duplicate search results.`)
     const total = files[0]?.pageCount ?? 0
-    const pages = pageSelect(files[0]!, { label: 'Pages to read', value: 'all', hint: 'Click pages above, or type all or a list like 1-3, 5.', signal })
+    const pages = pageSelect(files[0]!, { label: 'Pages to read', value: 'all', hint: 'Click pages above, or type all or a list like 1-3, 5.', signal, bounded: true })
     const orient = radioField<OcrOptions['orient']>('Turned pages', [['assume', 'Assume pages are upright'], ['auto', 'Detect and turn them upright']], 'assume',
       'Detecting tries a doubtful page turned three more ways, so it takes longer on those pages. A page found turned is set upright in the result.')
     const download = h('input', { type: 'checkbox' })
@@ -257,6 +259,7 @@ const def: ToolDef<OcrOptions> = {
       el: h('div', {}, language.el, existing.el, pages.el, orient.el, downloadText, review.el, h('p', { class: 'hint' }, HONEST), warn),
       read(count = total) {
         parsePageList(pages.get(), count)
+        pages.hide?.()
         return { language: language.get(), existing: existing.get(), pages: pages.get(), orient: orient.get(), downloadText: download.checked, review: review.get() }
       },
     }
@@ -265,18 +268,17 @@ const def: ToolDef<OcrOptions> = {
   async run({ files, ops, signal, finish, progress, warn, detail }, opts) {
     const f = files[0]!
     if (signal.aborted) throw new CancelledError()
-    const doc = await openPdf(f.bytes, undefined, signal)
-    try {
+    const language = opts.language ?? 'eng'
+    let pages: OcrPage[] = []
+    const skipped: number[] = []
+    const rotations: { index: number; by: 90 | 180 | 270 }[] = []
+    let dropped = 0
+    const { total, unread } = await withBatchPdf(f.bytes, signal, async doc => {
       if (signal.aborted) throw new CancelledError()
       const chosen = parsePageList(opts.pages ?? 'all', doc.numPages)
       const total = chosen.length
       progress(0, total, 'Loading text recognition…')
-      const language = opts.language ?? 'eng'
       const engine = await abortable(ocrEngine(language), signal)
-      let pages: OcrPage[] = []
-      const skipped: number[] = []
-      const rotations: { index: number; by: 90 | 180 | 270 }[] = []
-      let dropped = 0
       let stoppedAt = -1 // index into `chosen` of the first page not read, when the person stopped early
       for (const [n, i] of chosen.entries()) {
         if (signal.aborted) throw new CancelledError('cancelled')
@@ -327,45 +329,44 @@ const def: ToolDef<OcrOptions> = {
         const sideways = rotation % 180 !== 0
         pages.push({ index: i, imageWidth: sideways ? img.height : img.width, imageHeight: sideways ? img.width : img.height, lines })
       }
-      const unread = stoppedAt < 0 ? [] : chosen.slice(stoppedAt)
-      if (unread.length) warn(STOPPED(unread))
-      if (!pages.length) {
-        if (!unread.length) warn(ALL_HAVE_TEXT)
-        return [{ name: outName(f.name, '', 'pdf'), type: 'application/pdf', bytes: f.bytes.slice() }]
-      }
-      if (opts.review === 'review' && !finish?.aborted) {
-        progress(total, total, 'Check the recognised text before saving…')
-        const edited = await showReview(pages, textLanguage[language], signal, finish)
-        pages = pages.map((p, k) => applyCorrections(p, edited[k]!))
-      }
-      const finalWords = pages.reduce((sum, p) => sum + p.lines.reduce((a, l) => a + l.words.length, 0), 0)
-      const empty = pages.filter(p => !p.lines.length).map(p => p.index)
-      // Turn any sideways pages upright first, so the text layer (written
-      // against the page as displayed) lines up with the turned page.
-      let bytes: Uint8Array = f.bytes
-      for (const by of [90, 180, 270] as const) {
-        const idx = rotations.filter(r => r.by === by).map(r => r.index)
-        if (idx.length) bytes = await ops.run('rotatePages', [bytes, idx, by], signal)
-      }
-      progress(total, total, 'Adding the text layer…')
-      const out = await ops.run('addTextLayer', [bytes, pages], signal)
-      if (finalWords && detail) {
-        // The recognised words, page by page, so a wrong or missing word can be spotted without opening the file.
-        detail(textDetail(pages, textLanguage[language]))
-      }
-      if (skipped.length) warn(SKIPPED(skipped))
-      if (rotations.length) warn(`Turned ${rotations.length === 1 ? 'page' : 'pages'} ${pageList(rotations.map(r => r.index))}. Check the orientation before saving.`)
-      if (!finalWords) warn(NO_TEXT)
-      else if (empty.length) warn(EMPTY_PAGES(empty))
-      if (dropped) warn(DROPPED)
-      const outs = [{ name: outName(f.name, 'ocr', 'pdf'), type: 'application/pdf', bytes: out }]
-      if (opts.downloadText && finalWords) {
-        outs.push({ name: outName(f.name, 'ocr', 'txt'), type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(pagesToText(pages)) })
-      }
-      return outs
-    } finally {
-      await doc.loadingTask.destroy()
+      return { total, unread: stoppedAt < 0 ? [] : chosen.slice(stoppedAt) }
+    })
+    if (signal.aborted) throw new CancelledError()
+    if (unread.length) warn(STOPPED(unread))
+    if (!pages.length) {
+      if (!unread.length) warn(ALL_HAVE_TEXT)
+      return [{ name: outName(f.name, '', 'pdf'), type: 'application/pdf', bytes: f.bytes.slice() }]
     }
+    if (opts.review === 'review' && !finish?.aborted) {
+      progress(total, total, 'Check the recognised text before saving…')
+      const edited = await showReview(pages, textLanguage[language], signal, finish)
+      pages = pages.map((p, k) => applyCorrections(p, edited[k]!))
+    }
+    const finalWords = pages.reduce((sum, p) => sum + p.lines.reduce((a, l) => a + l.words.length, 0), 0)
+    const empty = pages.filter(p => !p.lines.length).map(p => p.index)
+    // Turn any sideways pages upright first, so the text layer (written
+    // against the page as displayed) lines up with the turned page.
+    let bytes: Uint8Array = f.bytes
+    for (const by of [90, 180, 270] as const) {
+      const idx = rotations.filter(r => r.by === by).map(r => r.index)
+      if (idx.length) bytes = await ops.run('rotatePages', [bytes, idx, by], signal)
+    }
+    progress(total, total, 'Adding the text layer…')
+    const out = await ops.run('addTextLayer', [bytes, pages], signal)
+    if (finalWords && detail) {
+      // The recognised words, page by page, so a wrong or missing word can be spotted without opening the file.
+      detail(textDetail(pages, textLanguage[language]))
+    }
+    if (skipped.length) warn(SKIPPED(skipped))
+    if (rotations.length) warn(`Turned ${rotations.length === 1 ? 'page' : 'pages'} ${pageList(rotations.map(r => r.index))}. Check the orientation before saving.`)
+    if (!finalWords) warn(NO_TEXT)
+    else if (empty.length) warn(EMPTY_PAGES(empty))
+    if (dropped) warn(DROPPED)
+    const outs = [{ name: outName(f.name, 'ocr', 'pdf'), type: 'application/pdf', bytes: out }]
+    if (opts.downloadText && finalWords) {
+      outs.push({ name: outName(f.name, 'ocr', 'txt'), type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(pagesToText(pages)) })
+    }
+    return outs
   },
 }
 export default def

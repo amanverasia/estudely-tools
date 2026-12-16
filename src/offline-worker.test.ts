@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { injectPrecache } from '../scripts/precache-lib.mjs'
+import { injectPrecache, isKillSwitch } from '../scripts/precache-lib.mjs'
 import { CACHE_PREFIX, CHANNEL, enableOffline, FULL, type OfflineState, type Part, removeOffline } from './offline'
 
 // Run the real worker against synthetic versioned assets, including the
@@ -11,13 +12,20 @@ const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
 const origin = 'https://tools.test'
 const meta = '/sw-precache.json'
 const model = '/models/matte.json'
+const main = '/assets/index-main.js'
+const style = '/assets/index-shell.css'
+const theme = '/theme-init.js'
+const english = '/ocr/lang/eng.traineddata.gz'
+const shell = (version: string) => `<!doctype html><html><head><title>${version}</title>
+<script src="${theme}"></script><script type="module" crossorigin src="${main}"></script>
+<link rel="stylesheet" crossorigin href="${style}"></head><body><div id="app"></div></body></html>`
 const url = (path: string) => origin + path
 const pathOf = (key: string | Request) => typeof key === 'string' ? key : new URL(key.url).pathname
-const sha = (body: string) => createHash('sha256').update(body).digest('hex').slice(0, 16)
+const sha = (body: string | Uint8Array) => createHash('sha256').update(body).digest('hex').slice(0, 16)
 const groups = new Map<string, Part[]>([
-  ['/', []], ['/shell.css', []], ['/text.js', ['text']], ['/qr.js', ['qr']], ['/shared.js', ['text', 'qr']],
+  ['/', []], [main, []], [style, []], [theme, []], ['/text.js', ['text']], ['/qr.js', ['qr']], ['/shared.js', ['text', 'qr']],
   ['/images.js', ['images']], [model, ['matte']], ['/ocr/core.js', ['eng', 'hin', 'guj']],
-  ['/ocr/eng', ['eng']], ['/ocr/hin', ['hin']], ['/ocr/guj', ['guj']],
+  [english, ['eng']], ['/ocr/hin', ['hin']], ['/ocr/guj', ['guj']],
 ])
 
 function gate() {
@@ -47,6 +55,7 @@ function browser() {
   const failed = new Set<string>()
   const corrupt = new Set<string>()
   const failPut = new Set<string>()
+  const failDelete = new Set<string>()
   const caches = {
     keys: async () => [...storage.keys()],
     has: async (name: string) => storage.has(name),
@@ -58,7 +67,10 @@ function browser() {
       return {
         match: async (path: string) => data.get(path)?.clone(),
         keys: async () => [...data.keys()].map(path => new Request(url(path))),
-        delete: async (key: string | Request) => data.delete(pathOf(key)),
+        delete: async (key: string | Request) => {
+          if (failDelete.has(pathOf(key))) throw new Error('delete failed')
+          return data.delete(pathOf(key))
+        },
         put: async (key: string | Request, body: Response) => {
           if (failPut.has(pathOf(key))) throw new Error('quota')
           data.set(pathOf(key), body)
@@ -66,11 +78,15 @@ function browser() {
       }
     },
   }
-  function worker(version: string, replacing = false) {
+  function worker(version: string, replacing = false, { html = shell(version), language = 'English v1', policy = sha('headers') } = {}) {
     const name = CACHE_PREFIX + version
-    const body = (path: string) => path === '/' ? `app-${version}` : path
-    const entries = [...groups].map(([path, groups]) => ({ url: path, groups, bytes: body(path).length, sha: sha(body(path)) }))
-    const list = { version, entries, probes: [] }
+    const compressed = Uint8Array.from(gzipSync(language))
+    const body = (path: string) => path === '/' ? html : path === english ? compressed : path
+    const entries = [...groups].map(([path, groups]) => ({
+      url: path, groups, bytes: body(path).length, sha: sha(body(path)), decodedSha: path === english ? sha(language) : undefined,
+    }))
+    const list = { version, policy, entries, probes: [] }
+    const responses = new Map<string, { body: string; headers?: Record<string, string> }>()
     const handlers = new Map<string, (event: object) => void>()
     const registration = { active: replacing, waiting: false, installing: false }
     runInNewContext(injectPrecache(source, list), {
@@ -84,7 +100,8 @@ function browser() {
         const path = pathOf(key)
         downloads.push(path)
         if (failed.has(path)) throw new Error('offline')
-        const response = new Response(corrupt.has(path) ? 'partial' : body(path))
+        const override = responses.get(path)
+        const response = new Response(corrupt.has(path) ? 'partial' : override?.body ?? body(path), { headers: override?.headers })
         return Object.defineProperties(response, { url: { value: url(path) }, type: { value: 'basic' } })
       },
     })
@@ -102,7 +119,7 @@ function browser() {
       return result
     }
     return {
-      name, registration,
+      name, registration, responses,
       keys: () => [...storage.get(name)?.keys() ?? []].sort(),
       install: () => send('install'),
       activate: async () => { await send('activate'); registration.active = true },
@@ -116,7 +133,7 @@ function browser() {
       },
     }
   }
-  return { storage, caches, downloads, failed, corrupt, failPut, worker, locks }
+  return { storage, caches, downloads, failed, corrupt, failPut, failDelete, worker, locks }
 }
 
 type Browser = ReturnType<typeof browser>
@@ -153,7 +170,7 @@ function connect(b: Browser, sw: ReturnType<Browser['worker']>) {
   return { serviceWorker, registration, posted }
 }
 
-describe('offline actions across tabs', () => {
+describe.skipIf(isKillSwitch(source))('offline actions across tabs', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it('orders a queued edit after removal without re-registering or using the old worker', async () => {
@@ -213,9 +230,46 @@ describe('offline actions across tabs', () => {
     expect(b.downloads).toEqual([])
     expect(b.storage.size).toBe(0)
   })
+
+  it('distinguishes a failed commit from failed cleanup and retries it without downloading again', async () => {
+    const b = browser(), sw = b.worker('aaaaaaaaaaaaaaaa')
+    await sw.install(); await sw.activate(); await sw.save(['images', 'matte'])
+    connect(b, sw)
+    const change = () => enableOffline(() => {}, ['qr'], 'edit')
+    b.failPut.add(meta)
+    expect(await change()).toMatchObject({ kind: 'ready', parts: ['images', 'matte'], interrupted: true })
+    expect(sw.keys()).not.toContain('/qr.js')
+    expect(await (await sw.response(model))!.text()).toBe(model)
+
+    b.failPut.clear()
+    b.failDelete.add(model)
+    const committed = await change()
+    expect(committed).toMatchObject({ kind: 'ready', parts: ['qr'], cleanupPending: true })
+    expect(committed).not.toHaveProperty('interrupted')
+    expect(sw.keys()).toContain(model)
+    b.failed.add(model)
+    b.failed.add('/qr.js')
+    await expect(sw.response(model)).rejects.toThrow('offline')
+    expect(await (await sw.response('/qr.js'))!.text()).toBe('/qr.js')
+    expect(await b.worker('aaaaaaaaaaaaaaaa', true).inspect()).toMatchObject({ kind: 'ready', parts: ['qr'], cleanupPending: true })
+
+    b.downloads.length = 0
+    b.failDelete.clear()
+    b.failPut.add(meta) // freeing space must work without another metadata write
+    const retry = () => enableOffline(() => {}, ['qr'], 'cleanup')
+    expect(await retry()).toMatchObject({ kind: 'ready', parts: ['qr'], cleanupPending: false })
+    expect(sw.keys()).not.toContain(model)
+    expect(b.downloads).toEqual([])
+
+    b.failPut.clear()
+    await sw.save(['text']) // another tab changed the selection before a stale retry
+    b.downloads.length = 0
+    expect(await retry()).toMatchObject({ kind: 'ready', parts: ['text'] })
+    expect(b.downloads).toEqual([])
+  })
 })
 
-describe('selective service worker', () => {
+describe.skipIf(isKillSwitch(source))('selective service worker', () => {
   it('only accepts closed group IDs and never adds the model implicitly or through ordinary fetches', async () => {
     const b = browser(), sw = b.worker('aaaaaaaaaaaaaaaa')
     await sw.install(); await sw.activate()
@@ -238,7 +292,7 @@ describe('selective service worker', () => {
     await sw.save([...FULL, 'matte'])
     expect(sw.keys()).toContain(model)
     await sw.save(['text'])
-    expect(sw.keys()).toEqual(['/', '/shared.js', '/shell.css', meta, '/text.js'])
+    expect(sw.keys()).toEqual(['/', main, style, '/shared.js', meta, '/text.js', theme])
     await b.caches.delete(sw.name)
     await sw.response('/text.js')
     expect(await sw.inspect()).toMatchObject({ kind: 'missing' })
@@ -262,7 +316,7 @@ describe('selective service worker', () => {
     }
     const cache = await b.caches.open(sw.name)
     await cache.put('/qr.js', new Response('/qr.js')) // power loss before writing META
-    expect(await sw.inspect()).toMatchObject({ kind: 'ready', parts: ['text'], interrupted: true })
+    expect(await sw.inspect()).toMatchObject({ kind: 'ready', parts: ['text'], cleanupPending: true })
     b.downloads.length = 0
     await sw.response('/qr.js')
     expect(b.downloads).toEqual(['/qr.js']) // uncommitted files are not served
@@ -272,7 +326,7 @@ describe('selective service worker', () => {
     await sw.save(['text'])
     expect(b.downloads).toEqual(['/shared.js'])
     expect(sw.keys()).toEqual(before)
-    expect(await sw.inspect()).toMatchObject({ kind: 'ready', interrupted: false })
+    expect(await sw.inspect()).toMatchObject({ kind: 'ready', cleanupPending: false })
   })
 
   it('carries a selection across a failed, resumed and then activated upgrade, including shared dependencies', async () => {
@@ -295,6 +349,106 @@ describe('selective service worker', () => {
     expect(await old.save(['qr'])).toEqual({ type: 'error' })
     await next.activate()
     expect([...b.storage.keys()]).toEqual([next.name])
+  })
+
+  it.each([
+    ['truncated before the mount', shell('new').split('<div')[0]!],
+    ['a mount only in a comment', shell('new').replace('<div id="app"></div>', '<!-- <div id="app"></div> -->')],
+    ['a different stylesheet', shell('new').replace(style, '/assets/index-old.css')],
+    ['a missing stylesheet', shell('new').replace(/<link[^>]*>/, '')],
+    ['a different module preload', shell('new').replace('</head>', '<link rel="modulepreload" href="/assets/old.js"></head>')],
+    ['the main path only in a comment', shell('new').replace(main, '/assets/old.js') + `<!-- ${main} -->`],
+  ])('rejects HTML with %s and accepts a retry decorated by the host', async (_, body) => {
+    const b = browser(), old = b.worker('aaaaaaaaaaaaaaaa')
+    await old.install(); await old.activate(); await old.save(['qr'])
+    const next = b.worker('bbbbbbbbbbbbbbbb', true, { html: shell('new') })
+    next.responses.set('/', { body })
+    await expect(next.install()).rejects.toThrow()
+    expect(await old.inspect()).toMatchObject({ kind: 'ready', parts: ['qr'] })
+    expect(next.keys()).not.toContain(meta)
+    const decorated = shell('new').replace('</body>', '<script defer src="/cdn-cgi/metrics.js"></script></body>')
+    next.responses.set('/', { body: decorated })
+    await next.install()
+    expect(await next.inspect()).toMatchObject({ kind: 'ready', parts: ['qr'] })
+    expect(await (await b.caches.match('/', { cacheName: next.name }))!.text()).toBe(decorated)
+    await next.activate()
+    expect([...b.storage.keys()]).toEqual([next.name])
+  })
+
+  it('checks compressed and host-decoded language bytes before replacing a usable copy', async () => {
+    const b = browser(), old = b.worker('aaaaaaaaaaaaaaaa')
+    await old.install(); await old.activate(); await old.save(['images', 'eng'])
+    expect(await old.inspect()).toMatchObject({ kind: 'ready', parts: ['images', 'eng'] })
+    const language = 'The new synthetic English language data'
+    const next = b.worker('bbbbbbbbbbbbbbbb', true, { language })
+    const headers = { 'Content-Encoding': 'gzip' }
+    next.responses.set(english, { body: 'x'.repeat(24), headers })
+    await expect(next.install()).rejects.toThrow()
+    expect(next.keys()).not.toContain(english)
+    expect(next.keys()).not.toContain(meta)
+    expect(await old.inspect()).toMatchObject({ kind: 'ready', parts: ['images', 'eng'] })
+    next.responses.set(english, { body: language, headers })
+    await next.install()
+    expect(await next.inspect()).toMatchObject({ kind: 'ready', parts: ['images', 'eng'] })
+    b.failed.add(english)
+    expect(await (await next.response(english))!.text()).toBe(language)
+  })
+
+  it.each([false, true])('refreshes unchanged responses when header policy changes (other files changed: %s)', async mixed => {
+    const b = browser(), html = shell('stable')
+    const old = b.worker('aaaaaaaaaaaaaaaa', false, { html })
+    old.responses.set('/', { body: html, headers: { 'Cache-Control': 'old' } })
+    await old.install(); await old.activate(); await old.save(['qr', 'eng'])
+    b.downloads.length = 0
+    const same = b.worker('bbbbbbbbbbbbbbbb', true, { html })
+    await same.install(); await same.activate()
+    expect(b.downloads).toEqual([])
+    expect((await b.caches.match('/', { cacheName: same.name }))!.headers.get('Cache-Control')).toBe('old')
+    const next = b.worker('cccccccccccccccc', true, { html, policy: sha('new headers'), language: mixed ? 'English v2' : 'English v1' })
+    next.responses.set('/', { body: html, headers: { 'Cache-Control': 'new' } })
+    await next.install()
+    expect(b.downloads).toContain('/')
+    expect(b.downloads).not.toContain('/_headers')
+    expect((await b.caches.match('/', { cacheName: next.name }))!.headers.get('Cache-Control')).toBe('new')
+    expect((await b.caches.match('/', { cacheName: same.name }))!.headers.get('Cache-Control')).toBe('old')
+  })
+
+  it('keeps only the active and latest waiting copies, including across a later failed update', async () => {
+    const b = browser(), active = b.worker('aaaaaaaaaaaaaaaa')
+    await active.install(); await active.activate(); await active.save(['images', 'matte'])
+    await b.caches.open('unrelated')
+    let waiting = active
+    for (const version of ['bbbbbbbbbbbbbbbb', 'cccccccccccccccc', 'dddddddddddddddd', 'eeeeeeeeeeeeeeee']) {
+      waiting = b.worker(version, true)
+      await waiting.install()
+      expect([...b.storage.keys()]).toEqual([active.name, 'unrelated', waiting.name])
+      for (const copy of [active, waiting]) expect(await copy.inspect()).toMatchObject({ kind: 'ready', parts: ['images', 'matte'] })
+    }
+    b.failPut.add(meta)
+    const broken = b.worker('ffffffffffffffff', true)
+    await expect(broken.install()).rejects.toThrow()
+    expect([...b.storage.keys()]).toEqual([active.name, 'unrelated', waiting.name, broken.name])
+    expect(broken.keys()).not.toContain(meta)
+    for (const copy of [active, waiting]) expect(await copy.inspect()).toMatchObject({ kind: 'ready', parts: ['images', 'matte'] })
+    await waiting.activate()
+    expect([...b.storage.keys()]).toEqual(['unrelated', waiting.name])
+  })
+
+  it.each(['record', 'asset'])('reports a missing %s throughout an update and never guesses a lost selection', async lost => {
+    const b = browser(), active = b.worker('aaaaaaaaaaaaaaaa')
+    await active.install(); await active.activate(); await active.save(['qr'])
+    const cache = await b.caches.open(active.name)
+    await cache.delete(lost === 'record' ? meta : '/qr.js')
+    b.downloads.length = 0
+    const next = b.worker('bbbbbbbbbbbbbbbb', true)
+    await next.install()
+    expect(await active.inspect()).toMatchObject({ kind: 'missing', parts: lost === 'record' ? [] : ['qr'] })
+    const expected = lost === 'record' ? { kind: 'missing', parts: [] } : { kind: 'ready', parts: ['qr'] }
+    expect(await next.inspect()).toMatchObject(expected)
+    if (lost === 'record') expect(b.downloads).toEqual([])
+    else expect(b.downloads).toContain('/qr.js')
+    await next.activate()
+    expect(await next.inspect()).toMatchObject(expected)
   })
 
   it('bounds failed upgrades to one stage, then removes every staged model when the selection shrinks', async () => {
@@ -353,14 +507,14 @@ describe('selective service worker', () => {
     b.downloads.length = 0
     await resumed.response(model)
     expect(b.downloads).toEqual([model])
-    expect(await resumed.inspect()).toMatchObject({ kind: 'ready', parts: ['images'], interrupted: true })
+    expect(await resumed.inspect()).toMatchObject({ kind: 'ready', parts: ['images'], cleanupPending: true })
     await cache.put(meta, new Response('{'))
     expect(await resumed.inspect()).toMatchObject({ kind: 'missing', parts: [] })
     b.downloads.length = 0
     expect(await resumed.save(['qr'])).toEqual({ type: 'saved' })
     expect(b.downloads.sort()).toEqual(['/qr.js', '/shared.js'])
-    expect(resumed.keys()).toEqual(['/', '/qr.js', '/shared.js', '/shell.css', meta])
-    expect(await resumed.inspect()).toMatchObject({ kind: 'ready', parts: ['qr'], interrupted: false })
+    expect(resumed.keys()).toEqual(['/', main, style, '/qr.js', '/shared.js', meta, theme])
+    expect(await resumed.inspect()).toMatchObject({ kind: 'ready', parts: ['qr'], cleanupPending: false })
   })
 
   it('migrates legacy full copies without new models and does not silently expand an evicted selection', async () => {

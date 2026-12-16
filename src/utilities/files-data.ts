@@ -3,7 +3,7 @@ import { formatBytes } from '../lib/bytes'
 import { ValidationError } from '../lib/errors'
 import { maxOutputs, MiB } from '../lib/file-limits'
 import { carryRules } from '../lib/handoff'
-import { displayName, leafName, uniqueNames } from '../lib/names'
+import { displayName, leafName, splitBase, uniqueNames } from '../lib/names'
 import type { OutSpec } from '../tools/types'
 import type { Run } from './types'
 
@@ -42,7 +42,7 @@ export function split(file: File, size: number) {
     throw new ValidationError('Choose a positive part size that makes at most 1,000 parts.')
   }
   const width = Math.max(3, String(count).length)
-  const name = leafName(file.name)
+  const name = splitBase(file.name, width)
   return Array.from({ length: count }, (_, i) => download(
     `${name}.part${String(i + 1).padStart(width, '0')}`, file.slice(i * size, (i + 1) * size)))
 }

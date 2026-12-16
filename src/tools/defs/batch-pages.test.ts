@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { InputFile } from '../../job/task'
 import type { ToolCtx } from '../types'
 import images from './pdf-to-images'
+import text from './pdf-to-text'
 
 const engine = vi.hoisted(() => ({ openPdf: vi.fn(), renderThumbnail: vi.fn(), renderPageToBlob: vi.fn() }))
 vi.mock('../../lib/render', () => ({ ...engine, warmRenderer: async () => {} }))
@@ -13,7 +14,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-function picker(count: number, side = 600) {
+function picker(count: number, side = 600, mode: 'images' | 'text' = 'images') {
   const resources = { documents: 0, peakDocuments: 0, urls: 0, peakUrls: 0 }
   let n = 0
   vi.stubGlobal('URL', {
@@ -26,7 +27,10 @@ function picker(count: number, side = 600) {
   engine.openPdf.mockImplementation(async () => {
     resources.peakDocuments = Math.max(resources.peakDocuments, ++resources.documents)
     return {
-      numPages: count, getPage: async () => ({ getViewport: () => ({ width: side, height: side }) }),
+      numPages: count, getPage: async (page: number) => ({
+        getViewport: () => ({ width: side, height: side }),
+        getTextContent: async () => ({ items: [{ str: `Text ${page}` }] }), cleanup() {},
+      }),
       loadingTask: { async destroy() { await Promise.resolve(); resources.documents-- } },
     }
   })
@@ -34,17 +38,43 @@ function picker(count: number, side = 600) {
   engine.renderThumbnail.mockResolvedValue(new Blob(['preview']))
   const editor = new AbortController()
   const file: InputFile = { id: '1', pageCount: count, type: 'application/pdf', bytes: new Uint8Array(1), size: 1, name: 'pages.pdf' }
-  const form = images.form({ files: [file], signal: editor.signal })
+  const form = (mode === 'images' ? images : text).form({ files: [file], signal: editor.signal })
   document.body.append(form.el)
   const show = () => form.el.querySelector<HTMLButtonElement>('button[aria-expanded=false]')!.click()
   const pages = form.el.querySelector<HTMLInputElement>('input[type=text]')!
   const warn = vi.fn()
   const run = (signal = new AbortController().signal, finish?: AbortSignal) => {
     const ctx: ToolCtx = { files: [file], signal, finish, ops: {} as ToolCtx['ops'], progress: vi.fn(), warn }
-    return images.run(ctx, form.read())
+    const opts = form.read()
+    return 'markers' in opts ? text.run(ctx, opts) : images.run(ctx, opts)
   }
   return { editor, el: form.el, pages, resources, run, show, warn }
 }
+
+it('drains the text picker before export, including a cancelled wait and a rerun in typed order', async () => {
+  const { el, editor, pages, resources, show, run } = picker(100, 600, 'text')
+  let release!: (blob: Blob) => void
+  engine.renderThumbnail.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  expect(engine.openPdf).not.toHaveBeenCalled()
+  show()
+  await vi.waitFor(() => expect(engine.renderThumbnail).toHaveBeenCalledOnce())
+  pages.value = '77, 2'
+  const ac = new AbortController()
+  const cancelled = run(ac.signal)
+  ac.abort()
+  const check = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+  const rerun = run()
+  expect(el.querySelectorAll('[role=option]')).toHaveLength(0)
+  release(new Blob())
+  await check
+  const [result] = await rerun
+  expect(new TextDecoder().decode(result!.bytes as Uint8Array)).toBe('--- Page 77 ---\nText 77\n\n--- Page 2 ---\nText 2\n')
+  expect(engine.openPdf).toHaveBeenCalledTimes(2)
+  expect(resources).toMatchObject({ peakDocuments: 1, documents: 0, urls: 0 })
+  show()
+  expect(el.querySelectorAll('[aria-selected=true]')).toHaveLength(2)
+  editor.abort()
+})
 
 it('bounds preview URLs even if a whole 100-page grid intersects, evicts scrolled pages and closes it before export', async () => {
   let observe!: IntersectionObserverCallback

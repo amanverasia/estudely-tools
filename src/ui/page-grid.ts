@@ -2,6 +2,14 @@ import { h } from '../dom'
 import type { InputFile } from '../job/task'
 import { withBatchRenderer } from '../lib/batch-render'
 import { openPdf, renderThumbnail } from '../lib/render'
+import { dragReorder } from './drag-reorder'
+
+type Card = {
+  i: number
+  li: HTMLLIElement
+  thumb: HTMLElement
+  controls?: { earlier: HTMLButtonElement; later: HTMLButtonElement }
+}
 
 // Display-only page picker/orderer. Operations always run on the original
 // bytes. Every page gets a cell at once, but a thumbnail is rendered only when
@@ -13,12 +21,12 @@ export function pageGrid(file: InputFile, o: { mode: 'select' | 'order'; signal:
   const ul = h('ul', { class: 'page-grid' })
   if (o.bounded) ul.classList.add('batch-thumbnails')
   const urls = new Map<number, string>()
-  let items: { i: number; li: HTMLElement; thumb: HTMLElement }[] = []
-  let byPage: typeof items = [] // by original page index; `items` is reordered by moves
+  let items: Card[] = []
+  let byPage: Card[] = [] // by original page index; `items` is reordered by moves
+  let active: Card | undefined
   let onStop: (() => void) | null = null
   const work = new AbortController()
   const selectedSet = new Set<number>()
-  let dragging: { i: number; li: HTMLElement; thumb: HTMLElement } | null = null
 
   const stopped = () => work.signal.aborted
   function release(i: number) {
@@ -45,104 +53,91 @@ export function pageGrid(file: InputFile, o: { mode: 'select' | 'order'; signal:
   const changed = () => { count.textContent = selectedSet.size ? `${selectedSet.size} of ${items.length} pages selected` : ''; o.onChange?.() }
   const count = h('p', { class: 'hint', 'aria-live': 'polite' })
 
+  function move(from: number, to: number, button?: HTMLButtonElement) {
+    const card = items[from]
+    if (!card || !items[to] || from === to) return
+    const focus = button ?? (ul.contains(document.activeElement) ? document.activeElement as HTMLButtonElement : null)
+    const first = items[0]!, last = items[items.length - 1]!
+    // As in the file list, the destination is the target's slot before removal.
+    items.splice(from, 1)
+    items.splice(to, 0, card)
+    ul.insertBefore(card.li, items[to + 1]?.li ?? null)
+    const newFirst = items[0]!, newLast = items[items.length - 1]!
+    if (first !== newFirst) {
+      first.controls!.earlier.disabled = false
+      newFirst.controls!.earlier.disabled = true
+    }
+    if (last !== newLast) {
+      last.controls!.later.disabled = false
+      newLast.controls!.later.disabled = true
+    }
+    // Moving a focused node detaches it. At a boundary use its enabled partner.
+    if (focus?.disabled) focus.parentElement?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+    else focus?.focus()
+  }
+
+  function setTab(card: Card, tab: number) {
+    if (card.controls) {
+      card.controls.earlier.tabIndex = tab
+      card.controls.later.tabIndex = tab
+    } else card.li.tabIndex = tab
+  }
+
   function build(count: number) {
     items = Array.from({ length: count }, (_, i) => {
       // The thumbnail box has its final size from the start, so a preview arriving
       // later never shifts the Move buttons under the pointer.
       const thumb = h('span', { class: 'thumb' })
       const li = h('li', { 'data-page': i }, thumb, h('span', { class: 'cap' }, `Page ${i + 1}`))
-      const it = { i, li, thumb }
+      const it: Card = { i, li, thumb }
       if (o.mode === 'select') {
-        li.setAttribute('role', 'option'); li.tabIndex = i === 0 ? 0 : -1; li.setAttribute('aria-selected', 'false')
+        li.setAttribute('role', 'option'); li.setAttribute('aria-selected', 'false')
         li.setAttribute('aria-label', `Page ${i + 1}`)
         li.addEventListener('click', () => { setSel(it, !selectedSet.has(i)); changed() })
         li.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setSel(it, !selectedSet.has(i)); changed() } })
       } else {
-        const move = (by: -1 | 1, act: string) => {
-          const at = items.indexOf(it), to = at + by
-          if (to < 0 || to >= items.length) return
-          items.splice(at, 1); items.splice(to, 0, it)
-          ul.append(...items.map(x => x.li))
-          refreshOrder()
-          // A button that just became disabled (first or last place) hands focus to its partner.
-          const btn = li.querySelector<HTMLButtonElement>(`button[data-act="${act}"]`)
-          const other = li.querySelector<HTMLButtonElement>(`button[data-act="${act === 'earlier' ? 'later' : 'earlier'}"]`)
-          ;(btn?.disabled ? other : btn)?.focus()
-        }
         const mk = (act: string, text: string, by: -1 | 1) => {
-          const b = h('button', { type: 'button', 'data-act': act, 'aria-label': `${text}: page ${i + 1}` }, text)
-          b.addEventListener('click', () => move(by, act))
+          const b = h('button', { type: 'button', 'data-act': act, 'aria-label': `${text}: page ${i + 1}`, disabled: i + by < 0 || i + by >= count }, text)
+          b.addEventListener('click', () => {
+            const from = items.indexOf(it)
+            move(from, from + by, b)
+          })
           return b
         }
-        li.append(h('span', { class: 'controls' }, mk('earlier', 'Move earlier', -1), mk('later', 'Move later', 1)))
+        it.controls = { earlier: mk('earlier', 'Move earlier', -1), later: mk('later', 'Move later', 1) }
+        li.append(h('span', { class: 'controls' }, it.controls.earlier, it.controls.later))
         li.draggable = true
-        li.addEventListener('dragstart', e => { e.dataTransfer?.setData('text/plain', String(i)) ; dragging = it })
-        li.addEventListener('dragend', () => { dragging = null }) // Escape / drop elsewhere must not leave a live drag
-        li.addEventListener('dragover', e => { if (dragging) e.preventDefault() })
-        li.addEventListener('drop', e => {
-          e.preventDefault()
-          if (!dragging || dragging === it) return
-          // Same rule as the file list (Task.move): the dragged card takes the target's slot.
-          // The target index must be read before the removal shifts it.
-          const to = items.indexOf(it)
-          items.splice(items.indexOf(dragging), 1)
-          items.splice(to, 0, dragging)
-          dragging = null
-          ul.append(...items.map(x => x.li))
-          refreshOrder()
-        })
       }
+      setTab(it, i === 0 ? 0 : -1)
       return it
     })
     byPage = items.slice()
     ul.append(...items.map(x => x.li))
-    if (o.mode === 'order') refreshOrder()
-    else active = items[0]?.li ?? null
+    active = items[0]
   }
 
   // Only the active card is in the tab order; arrow keys, Home and End
   // navigate the list without changing the selection.
-  // Move earlier is off on the first card and Move later on the last.
-  let active: HTMLElement | null = null
-  const buttons = (li: HTMLElement) => [...li.querySelectorAll<HTMLButtonElement>('button')]
-  function refreshOrder() {
-    const first = items[0], last = items[items.length - 1]
-    if (!active || !items.some(x => x.li === active)) active = first?.li ?? null
-    for (const it of items) {
-      const [earlier, later] = buttons(it.li)
-      if (!earlier || !later) continue
-      earlier.disabled = it === first
-      later.disabled = it === last
-      const tab = it.li === active ? '0' : '-1'
-      earlier.tabIndex = Number(tab); later.tabIndex = Number(tab)
-    }
-  }
-  function focusCard(to: number) {
-    const it = items[Math.max(0, Math.min(items.length - 1, to))]
-    if (!it) return
-    if (o.mode === 'select') { it.li.focus(); return }
-    active = it.li
-    refreshOrder()
-    const [earlier, later] = buttons(it.li)
-    ;(earlier && !earlier.disabled ? earlier : later)?.focus()
-  }
+  const cardAt = (li: Element | null) => li ? byPage[Number(li.getAttribute('data-page'))] : undefined
   ul.addEventListener('focusin', e => {
-    const li = (e.target as Element).closest('li')
-    if (!li || li === active) return
-    if (o.mode === 'select') {
-      if (active) active.tabIndex = -1
-      li.tabIndex = 0
-    }
-    active = li
-    if (o.mode === 'order') refreshOrder()
+    const card = cardAt((e.target as Element).closest('li'))
+    if (!card || card === active) return
+    if (active) setTab(active, -1)
+    setTab(card, 0)
+    active = card
   })
   ul.addEventListener('keydown', e => {
     const li = (e.target as Element).closest('li')
     if (!li) return
-    const at = items.findIndex(x => x.li === li)
-    const to = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? at + 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : -2
-    if (to === -2) return
-    e.preventDefault(); focusCard(to)
+    const to = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? li.nextElementSibling
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? li.previousElementSibling
+      : e.key === 'Home' ? ul.firstElementChild : e.key === 'End' ? ul.lastElementChild : undefined
+    if (to === undefined) return
+    e.preventDefault()
+    const card = cardAt(to)
+    if (!card) return
+    if (!card.controls) card.li.focus()
+    else (card.controls.earlier.disabled ? card.controls.later : card.controls.earlier).focus()
   })
   if (o.mode === 'select') {
     ul.setAttribute('role', 'listbox'); ul.setAttribute('aria-multiselectable', 'true'); ul.setAttribute('aria-label', 'Page thumbnails')
@@ -151,7 +146,11 @@ export function pageGrid(file: InputFile, o: { mode: 'select' | 'order'; signal:
     all.addEventListener('click', () => { items.forEach(it => setSel(it, true)); changed() })
     none.addEventListener('click', () => { items.forEach(it => setSel(it, false)); changed() })
     el.append(h('div', { class: 'select-row' }, all, none), count)
-  } else ul.setAttribute('aria-label', 'Page order')
+  } else {
+    ul.setAttribute('aria-label', 'Page order')
+    const position = (page: string) => items.indexOf(byPage[Number(page)]!)
+    dragReorder(ul, 'page', (from, to) => move(position(from), position(to)))
+  }
   el.append(ul)
 
   // Renders visible-ish cells in page order, one at a time. A cell that scrolls
@@ -177,7 +176,7 @@ export function pageGrid(file: InputFile, o: { mode: 'select' | 'order'; signal:
               if (!queued.has(next)) continue
               const url = URL.createObjectURL(blob)
               urls.set(next, url)
-              it.thumb.append(h('img', { src: url, alt: `Page ${next + 1}` }))
+              it.thumb.append(h('img', { src: url, alt: `Page ${next + 1}`, draggable: o.mode === 'order' ? 'false' : undefined }))
             } catch {
               if (stopped()) break
               if (!queued.has(next)) continue

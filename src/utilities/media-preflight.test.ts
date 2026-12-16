@@ -1,5 +1,7 @@
+import { createCanvas } from '@napi-rs/canvas'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MiB } from '../lib/file-limits'
+import { accepts, utilities } from '../tools/catalog'
 import { decodeAudio } from './media-audio'
 import { compressedInfo } from './media-compressed'
 import { pcmFile } from './media-fixture'
@@ -185,11 +187,13 @@ it('reads a self-contained M4A audio track and rejects external data references'
   expect(inspect(m4a(0))).toBeUndefined()
 })
 
+function element(hex: string, ...children: Buffer[]) {
+  const bytes = Buffer.concat(children)
+  const size = bytes.length < 127 ? [0x80 + bytes.length] : [0x40 + (bytes.length >> 8), bytes.length & 255]
+  return Buffer.concat([Buffer.from(hex, 'hex'), Buffer.from(size), bytes])
+}
+
 it('reads audio-only WebM timing and channel elements without parsing media clusters', () => {
-  const element = (hex: string, ...children: Buffer[]) => {
-    const bytes = Buffer.concat(children)
-    return Buffer.concat([Buffer.from(hex, 'hex'), Buffer.from([0x80 + bytes.length]), bytes])
-  }
   const duration = Buffer.alloc(4)
   duration.writeFloatBE(3000)
   const info = element('1549a966', element('4489', duration))
@@ -197,4 +201,43 @@ it('reads audio-only WebM timing and channel elements without parsing media clus
   const tracks = element('1654ae6b', element('ae', element('83', Buffer.from([2])), stream))
   const webm = Buffer.concat([element('1a45dfa3'), element('18538067', info, tracks, element('1f43b675'))])
   expect(inspect(webm)).toEqual({ type: 'audio/webm', channels: 2, seconds: 3 })
+})
+
+it('admits generically labelled WebM recordings but rejects video tracks before native decode', async () => {
+  const decode = decoder(), trim = utilities.find(tool => tool.id === 'trim-audio')!
+  const duration = Buffer.alloc(4)
+  duration.writeFloatBE(20)
+  const clip = (tracks: Buffer[], packets: Buffer[]) => Buffer.concat([
+    element('1a45dfa3', element('4282', Buffer.from('webm'))),
+    element('18538067', element('1549a966', element('4489', duration)), element('1654ae6b', ...tracks),
+      element('1f43b675', element('e7', Buffer.from([0])), ...packets)),
+  ])
+  const audio = element('ae', element('d7', Buffer.from([1])), element('73c5', Buffer.from([1])),
+    element('83', Buffer.from([2])), element('86', Buffer.from('A_OPUS')),
+    element('63a2', Buffer.from('OpusHead\x01\x01\x00\x00\x80\xbb\x00\x00\x00\x00\x00', 'latin1')),
+    element('e1', element('9f', Buffer.from([1]))))
+  const silence = element('a3', Buffer.from([0x81, 0, 0, 0x80, 0xf8, 0xff, 0xfe]))
+  const recording = clip([audio], [silence])
+  for (const [name, type] of [['clip.webm', 'video/webm'], ['clip.WEBM', ''], ['clip.webm', 'audio/webm'], ['clip.weba', '']] as const) {
+    const file = new File([recording], name, { type })
+    expect(accepts(trim, [file])).toBe(true)
+    await decodeAudio(file, signal)
+  }
+  expect(decode).toHaveBeenCalledTimes(4)
+
+  // A lossy WebP contains a VP8 keyframe. Put that frame in a WebM video
+  // track, both alone and alongside the otherwise accepted Opus recording.
+  const canvas = createCanvas(16, 16)
+  canvas.getContext('2d').fillRect(0, 0, 16, 16)
+  const webp = canvas.toBuffer('image/webp', 80), at = webp.indexOf('VP8 ')
+  expect(at).toBeGreaterThanOrEqual(12)
+  const video = element('ae', element('d7', Buffer.from([2])), element('73c5', Buffer.from([2])),
+    element('83', Buffer.from([1])), element('86', Buffer.from('V_VP8')),
+    element('e0', element('b0', Buffer.from([16])), element('ba', Buffer.from([16]))))
+  const frame = element('a3', Buffer.from([0x82, 0, 0, 0x80]), webp.subarray(at + 8, at + 8 + webp.readUInt32LE(at + 4)))
+  for (const bytes of [clip([video], [frame]), clip([audio, video], [silence, frame])]) {
+    const file = new File([bytes], 'clip.webm', { type: 'video/webm' })
+    await expect(decodeAudio(file, signal)).rejects.toThrow('PCM WAV')
+  }
+  expect(decode).toHaveBeenCalledTimes(4)
 })

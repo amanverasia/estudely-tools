@@ -7,14 +7,13 @@ import { sizeControls } from '../ui/size-request'
 import { bulkImages } from './bulk-images'
 import { cropFrame } from './crop'
 import { bitmap, contain, context, cover, draw, encode, ext, type Format, full, hint,
-  livePreview, num, pixels, row, size, targetJpegBytes, withoutCanvasExif } from './pixels'
+  imageSession, num, pixels, row, size, targetJpegBytes, withoutCanvasExif } from './pixels'
 import { annotate, compare, palette, stitch } from './pictures'
 import { sizeFields } from './portal-fields'
-import { checkedLimits, portalHint, portalReport } from './portal-limits'
+import { checkedLimits, portalHint, portalReport, type SizeRule } from './portal-limits'
 import type { Editor, Operation, Run, Setup } from './types'
 import { textOutput } from './types'
 
-type Transform = (src: ImageBitmap, signal: AbortSignal) => Promise<{ blob: Blob; caption: string }>
 function formatField(value: Format, compress: boolean) {
   const webp = document.createElement('canvas').toDataURL('image/webp').startsWith('data:image/webp')
   const choices: [Format, string][] = [['jpeg', 'JPEG']]
@@ -116,7 +115,7 @@ function batch(editor: Editor): Operation {
     format.onChange(toggle); toggle()
   }
   options.append(hint('The first frame is re-encoded without the original metadata. Check the result: re-encoding can increase file size.'))
-  const transform: Transform = async (src, signal) => {
+  const transform = async (src: ImageBitmap, signal: AbortSignal, rule?: SizeRule) => {
     const white = format.get() === 'jpeg'
     function paint() {
       if (resize) return resize(src, white)
@@ -134,28 +133,26 @@ function batch(editor: Editor): Operation {
     const c = g.canvas
     try {
       if (stamp) await stamp(g, signal)
-      const rule = limit?.read()
       const range = rule && checkedLimits(rule)
       const encoded = range ? await targetJpegBytes(c, range.max!, signal, range.min) : await encode(c, format.get(), quality.get() / 100)
       const blob = id === 'strip-exif' ? await withoutCanvasExif(encoded) : encoded
       return { blob, caption: `${c.width} × ${c.height} px · ${rule ? portalReport(blob.size, rule) : `${blob.size} bytes`}` }
     } finally { c.width = 0 }
   }
+  const session = imageSession(editor, transform, crop, limit?.read)
   return {
-    selection: livePreview(editor, transform, crop),
+    selection: session.selection,
     async run({ files, signal, progress, detail }) {
       const output: OutSpec[] = []
       const report = h('div', { class: 'size-report' })
       for (const [i, file] of files.entries()) {
+        signal.throwIfAborted()
         progress(`Preparing image ${i + 1} of ${files.length}…`, i, files.length)
-        const src = await bitmap(file, signal)
-        try {
-          const { blob, caption } = await transform(src, signal)
-          const extension = ext(format.get())
-          const name = outName(file.name, id, extension)
-          output.push({ name, type: blob.type, bytes: blob })
-          report.append(h('p', {}, `#${i + 1} · ${file.size} bytes → ${caption}`))
-        } finally { src.close() }
+        const { blob, caption } = await session.exportImage(file, signal)
+        signal.throwIfAborted()
+        const name = outName(file.name, id, ext(format.get()))
+        output.push({ name, type: blob.type, bytes: blob })
+        report.append(h('p', {}, `#${i + 1} · ${file.size} bytes → ${caption}`))
       }
       detail(report)
       return output

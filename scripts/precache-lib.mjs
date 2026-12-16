@@ -2,45 +2,61 @@
 // service worker (public/sw.js) stores, and the version that names its cache.
 // scripts/precache.mjs is the thin CLI that walks dist/ and writes the list
 // into dist/sw.js; src/precache.test.ts exercises these functions.
+import { createHash } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
+import { probes } from './precache-graph.mjs'
 
 // Cloudflare can prepend managed rules to robots.txt. It is a crawler policy,
 // not an app dependency, so its edge response must not gate offline saves.
 const SKIP = [/^_headers$/, /^robots\.txt$/, /^sw\.js$/, /\.map$/, /^\.vite\//]
 export const isPrecachePath = path => !SKIP.some(re => re.test(path))
+// Workers Static Assets redirects /index.html. A redirect cannot answer a navigation.
+export const precacheUrl = path => path === 'index.html' ? '/' : `/${path}`
+
+const sha256 = data => createHash('sha256').update(data).digest('hex')
+
+/** Hash the bytes on disk and, for OCR, the other representation a browser
+ * can receive when the host sets Content-Encoding: gzip. */
+export function assetInfo(path, data) {
+  const info = { path, bytes: data.byteLength, sha256: sha256(data) }
+  if (path.endsWith('.traineddata.gz')) info.decodedSha = sha256(gunzipSync(data)).slice(0, 16)
+  return info
+}
 
 // The three Tesseract cores. A browser loads exactly one (tesseract.js picks
 // it with the same WebAssembly feature checks sw.js runs), so each core is
 // tagged and the service worker stores only the one this browser would use.
 const OCR_CORE = /^ocr\/core\/tesseract-core-(relaxedsimd-|simd-)?lstm\.wasm\.js$/
 
-/**
- * @param {{ path: string, bytes: number, sha256: string }[]} files every file under dist/
- * @returns {{ version: string, entries: { url: string, bytes: number, sha: string, core?: 'relaxedsimd' | 'simd' | 'plain' }[] }}
- */
-export function precacheList(files, sha256) {
+/** Every built file, with its optional collection and engine assignments. */
+export function precacheList(files) {
+  // Cached Responses include their headers. Version the policy without ever
+  // making the host's configuration file a requested URL or counting its bytes.
+  const headers = files.find(f => f.path === '_headers')?.sha256 ?? sha256('')
   const kept = files.filter(f => isPrecachePath(f.path))
-    .slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const entries = kept.map(f => {
-    // index.html is requested as "/" (hash routes); Workers Static Assets
-    // would redirect /index.html, and a redirected response can't answer a navigation.
-    // sha (a content-hash prefix) lets an update reuse an unchanged file from
-    // the older offline copy instead of downloading it again.
-    const e = { url: f.path === 'index.html' ? '/' : `/${f.path}`, bytes: f.bytes, sha: f.sha256.slice(0, 16), groups: f.groups ?? [] }
+    const e = { url: precacheUrl(f.path), bytes: f.bytes, sha: f.sha256.slice(0, 16), groups: f.groups ?? [] }
+    if (f.decodedSha) e.decodedSha = f.decodedSha
     if (f.engine) e.engine = f.engine
     const m = OCR_CORE.exec(f.path)
     if (m) e.core = m[1] ? m[1].slice(0, -1) : 'plain'
     return e
   })
-  // The version is a hash of every stored path and its content, so it changes
-  // exactly when a stored file changes, and two builds of the same tree agree.
-  const version = sha256(kept.map(f => `${f.path}:${f.sha256}:${f.groups ?? ''}:${f.engine ?? ''}`).join('\n')).slice(0, 16)
-  return { version, entries }
+  // Include selection metadata and full content hashes, independent of walk order.
+  const version = sha256(JSON.stringify([headers, probes, entries, kept.map(f => f.sha256)])).slice(0, 16)
+  return { version, policy: headers.slice(0, 16), entries, probes }
 }
 
 export const PLACEHOLDER = /\/\*__PRECACHE__\*\/[\s\S]*?\/\*__END__\*\//
+// docs/RELEASE.md: a temporary emergency replacement carries only the
+// marker. Never let a marker bypass validation of a normal worker's list.
+export const KILL_SWITCH = '__PDF_ESDY_KILL_SWITCH__'
+export const isKillSwitch = source => source.includes(KILL_SWITCH) && !source.includes('__PRECACHE__')
 
 /** Writes the list into the service worker source in place of the placeholder. */
 export function injectPrecache(swSource, list) {
+  if (isKillSwitch(swSource)) return swSource
   if (!PLACEHOLDER.test(swSource)) throw new Error('sw.js: precache placeholder not found')
   return swSource.replace(PLACEHOLDER, () => `/*__PRECACHE__*/${JSON.stringify(list)}/*__END__*/`)
 }

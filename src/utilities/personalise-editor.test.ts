@@ -104,6 +104,36 @@ it('rejects a replacement that cannot be decoded as UTF-8 and clears the previou
   editor.abort()
 })
 
+it('scales each field from its placement, including a field added at a different print width', async () => {
+  const { op, editor, file, select, control, button } = fixture()
+  op.selection!([file])
+  select('ID,Code\n1,2')
+  await vi.waitFor(() => expect(op.validate!()).toBeUndefined())
+  const print = control('Image print width (mm)')
+  const geometry = [control('Left (mm)'), control('Baseline from top (mm)'), control('Field width (mm)')]
+  const values = () => geometry.map(input => input.valueAsNumber)
+  const place = (numbers: number[]) => geometry.forEach((input, i) => { change(input, String(numbers[i])) })
+  const first = [11.3, 51.7, 3.5], second = [25.1, 85.5, 7.7]
+  expect(print.value).toBe('280')
+  place(first)
+  change(control('Font size (pt)'), '7')
+  control('Right').click()
+  change(print, '300')
+  const direct = values()
+  button('Add field').click()
+  place(second)
+  for (const value of ['2', '28', '280']) change(print, value)
+  button('1 · ID').click()
+  expect(values()).toEqual(first)
+  expect(control('Right').checked).toBe(true)
+  for (const value of ['3', '30', '300']) change(print, value)
+  expect(values()).toEqual(direct)
+  expect(control('Font size (pt)').value).toBe('7')
+  button('2 · Code').click()
+  expect(values()).toEqual(second)
+  editor.abort()
+})
+
 it('bounds template intake and releases a late decode before starting a replacement', async () => {
   const { op, editor, options, decode, close, file, select } = fixture()
   const header = new Uint8Array(await file.slice(0, 33).arrayBuffer())

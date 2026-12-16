@@ -14,6 +14,7 @@ const FAMILIES = {
 const RECIPES = new Set(['workflows', 'submission', 'photo-scan', 'applications', 'packet', 'personalise', 'chains', 'images', 'data', 'qr'])
 const PDF_TOOLS = ['pdf', 'applications', 'files', 'recipes']
 const LANGUAGES = ['eng', 'hin', 'guj']
+export const offlineParts = new Set(['pdf', ...Object.keys(FAMILIES), 'recipes', ...LANGUAGES, 'matte'])
 
 // Same feature probes as Tesseract 7 (wasm-feature-detect). The estimate and
 // worker use the same ordered list; the non-SIMD core is the fallback.

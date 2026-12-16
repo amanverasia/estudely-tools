@@ -43,6 +43,40 @@ test('not-a-pdf.pdf: "couldn\'t be read as a PDF"', async ({ page }) => {
   await expect(page.locator('section.results, a.download')).toHaveCount(0)
 })
 
+test('Edit metadata keeps a valid input, edits and download on a rejected replacement', async ({ page }) => {
+  await openTool(page, 'metadata')
+  await selectFiles(page, [fx('three-pages.pdf')])
+  const title = page.getByLabel('Title', { exact: true })
+  await title.fill('Draft')
+  await run(page)
+  const link = page.locator('.results a.download')
+  const href = await link.getAttribute('href')
+  await selectFiles(page, [fx('not-a-pdf.pdf')], { wait: false })
+  await expect(status(page)).toContainText("couldn't be read as a PDF")
+  await expect(page.locator('ul.files .name')).toHaveText('three-pages.pdf')
+  await expect(title).toHaveValue('Draft')
+  await expect(link).toHaveAttribute('href', href!)
+  await selectFiles(page, [fx('two-pages.pdf')])
+  await expect(page.locator('ul.files .name')).toHaveText('two-pages.pdf')
+  await expect(link).toHaveCount(0)
+})
+
+test('Try again retries a transient qpdf failure and consumes the Home handoff once', async ({ page }) => {
+  let requests = 0
+  await page.route(/\/qpdf[^/]*\.wasm$/, route => {
+    if (++requests === 1) return route.fulfill({ status: 503 })
+    return route.continue()
+  })
+  await page.goto('/#/')
+  await page.locator('.drop input').setInputFiles(fx('three-pages.pdf'))
+  await page.locator('.suggest a[href="#/compress"]').click()
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.locator('ul.files .name')).toHaveText('three-pages.pdf')
+  await expect(page.locator('.drop input')).toBeEnabled()
+  expect(requests).toBe(2)
+  expect((await runAndDownload(page)).name).toMatch(/\.pdf$/)
+})
+
 test('blank watermark text shows a message and writes nothing', async ({ page }) => {
   await openTool(page, 'watermark')
   await selectFiles(page, [fx('three-pages.pdf')])

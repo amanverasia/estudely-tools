@@ -1,5 +1,7 @@
 import { h } from '../../dom'
 import { abortable } from '../../lib/abortable'
+import { withBatchPdf } from '../../lib/batch-pdf'
+import { renderQueue } from '../../lib/batch-render'
 import { CancelledError } from '../../lib/errors'
 import { outName } from '../../lib/names'
 import { parsePageList } from '../../lib/pages'
@@ -10,6 +12,7 @@ import type { ScanLook, ScanOptions } from '../../lib/scan-pixels'
 import type { ScanAdjustments } from '../../lib/scan-tones'
 import { radioField } from '../../ui/fields'
 import { pageSelect } from '../../ui/page-select'
+import '../../ui/batch-thumbnails.css'
 import { SCAN_PREVIEW_DIM, scanPreview } from '../../ui/scan-preview'
 import type { WorkerFormTool } from '../types'
 
@@ -52,6 +55,10 @@ function settings(opts: DeskewOptions): ScanOptions {
   }
 }
 
+// The selection grid can stay open while the scan preview changes pages.
+// Drain the short-lived preview separately so it never waits on the grid.
+const withScanRenderer = renderQueue()
+
 async function previewPage(bytes: Uint8Array, index: number, signal: AbortSignal) {
   const doc = await openPdf(bytes, undefined, signal)
   try {
@@ -60,7 +67,7 @@ async function previewPage(bytes: Uint8Array, index: number, signal: AbortSignal
     const dpi = Math.min(DESKEW_DPI, SCAN_PREVIEW_DIM * 72 / Math.max(width, height))
     return (await renderPagePixels(doc, index, dpi, signal)).pixels
   } finally {
-    void doc.loadingTask.destroy().catch(() => {})
+    await doc.loadingTask.destroy()
   }
 }
 
@@ -68,7 +75,7 @@ const def: WorkerFormTool<DeskewOptions> = {
   form({ files, signal, ops }) {
     void warmRenderer().catch(() => {})
     const total = files[0]?.pageCount ?? 0
-    const pages = pageSelect(files[0]!, { label: 'Pages to straighten', value: 'all', hint: 'Click pages above, or type all or a list like 1-3, 5.', signal })
+    const pages = pageSelect(files[0]!, { label: 'Pages to straighten', value: 'all', hint: 'Click pages above, or type all or a list like 1-3, 5.', signal, bounded: true })
     const reach = radioField<DeskewOptions['reach']>('How crooked might they be?', [['small', 'Nearly straight (up to 5°)'], ['skewed', 'Crooked scans (up to 20°)'], ['any', 'In any direction']], 'skewed',
       '“In any direction” also tries pages turned on their side. Upside-down pages are left for Rotate pages.')
     const look = radioField<DeskewOptions['look']>('Finish', [['asis', 'Straighten only'], ['grey', 'Straighten, then greyscale clean-up'], ['bw', 'Straighten, then black and white']], 'asis',
@@ -83,7 +90,7 @@ const def: WorkerFormTool<DeskewOptions> = {
       if (index === undefined) { preview.clear('Select pages to preview.'); return }
       current = i
       void preview.show(`Page ${index + 1} of ${total}`, i > 0, i + 1 < selected.length,
-        stop => previewPage(files[0]!.bytes, index, stop))
+        stop => withScanRenderer(stop, () => previewPage(files[0]!.bytes, index, stop)))
     }
     function updateSelection() {
       try { selected = parsePageList(pages.get(), total) } catch { selected = [] }
@@ -95,18 +102,18 @@ const def: WorkerFormTool<DeskewOptions> = {
     updateSelection()
     return {
       el: h('div', {}, pages.el, reach.el, look.el, preview.el, h('p', { class: 'hint' }, HONEST)),
-      read: () => { parsePageList(pages.get(), total); return read() },
+      read: () => { parsePageList(pages.get(), total); pages.hide?.(); return read() },
     }
   },
 
   async run({ files, ops, signal, progress, warn, detail }, opts) {
     const f = files[0]!
     const scan = settings(opts)
-    const doc = await openPdf(f.bytes, undefined, signal)
-    try {
+    if (signal.aborted) throw new CancelledError()
+    const replacements: PageReplacement[] = []
+    const reports: PageReport[] = []
+    await withScanRenderer(signal, () => withBatchPdf(f.bytes, signal, async doc => {
       const chosen = parsePageList(opts.pages ?? 'all', doc.numPages)
-      const replacements: PageReplacement[] = []
-      const reports: PageReport[] = []
       for (const [n, i] of chosen.entries()) {
         if (signal.aborted) throw new CancelledError('cancelled')
         progress(n, chosen.length, `Checking page ${i + 1}${chosen.length > 1 ? ` (${n + 1} of ${chosen.length})` : ''}…`)
@@ -131,26 +138,24 @@ const def: WorkerFormTool<DeskewOptions> = {
         })
         reports.push({ page: i + 1, tiltDeg: finished.tiltDeg, replaced: true })
       }
-      if (signal.aborted) throw new CancelledError('cancelled')
-      if (!replacements.length) {
-        warn(ALREADY_STRAIGHT)
-        return [{ name: outName(f.name, '', 'pdf'), type: 'application/pdf', bytes: f.bytes.slice() }]
-      }
-      progress(chosen.length, chosen.length, 'Building PDF…')
-      const bytes = await ops.run('rebuildWithPageImages', [f.bytes, replacements], signal, { transfer: replacements.map(r => r.bytes.buffer) })
-      const turned = reports.filter(r => r.tiltDeg !== 0)
-      if (turned.length) warn(STRAIGHTENED(turned.map(r => r.page)))
-      if (detail) {
-        detail(h('details', { class: 'scan-report' }, h('summary', {}, 'Show what was done, page by page'),
-          h('ul', {}, ...reports.map(r => h('li', {},
-            r.tiltDeg !== 0
-              ? `Page ${r.page}: straightened by ${oneDecimal(r.tiltDeg)}°.`
-              : r.replaced ? `Page ${r.page}: already straight; finish applied.` : `Page ${r.page}: already straight; kept as it was.`)))))
-      }
-      return [{ name: outName(f.name, 'deskewed', 'pdf'), type: 'application/pdf', bytes }]
-    } finally {
-      await doc.loadingTask.destroy()
+    }))
+    if (signal.aborted) throw new CancelledError('cancelled')
+    if (!replacements.length) {
+      warn(ALREADY_STRAIGHT)
+      return [{ name: outName(f.name, '', 'pdf'), type: 'application/pdf', bytes: f.bytes.slice() }]
     }
+    progress(reports.length, reports.length, 'Building PDF…')
+    const bytes = await ops.run('rebuildWithPageImages', [f.bytes, replacements], signal, { transfer: replacements.map(r => r.bytes.buffer) })
+    const turned = reports.filter(r => r.tiltDeg !== 0)
+    if (turned.length) warn(STRAIGHTENED(turned.map(r => r.page)))
+    if (detail) {
+      detail(h('details', { class: 'scan-report' }, h('summary', {}, 'Show what was done, page by page'),
+        h('ul', {}, ...reports.map(r => h('li', {},
+          r.tiltDeg !== 0
+            ? `Page ${r.page}: straightened by ${oneDecimal(r.tiltDeg)}°.`
+            : r.replaced ? `Page ${r.page}: already straight; finish applied.` : `Page ${r.page}: already straight; kept as it was.`)))))
+    }
+    return [{ name: outName(f.name, 'deskewed', 'pdf'), type: 'application/pdf', bytes }]
   },
 }
 export default def

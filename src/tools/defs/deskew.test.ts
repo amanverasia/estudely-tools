@@ -121,7 +121,14 @@ describe('deskew tool', () => {
     expect(f.el.textContent).toContain('Page 2 of 3')
     expect(m.rendered).toEqual([0, 2, 1])
     expect(m.dpis.every(dpi => dpi <= 48)).toBe(true)
+    expect(f.el.querySelectorAll('[role=option]')).toHaveLength(3)
     expect(f.read()).toEqual(opts({ pages: '3, 2', brightness: -40 }))
+    expect(f.el.querySelectorAll('[role=option]')).toHaveLength(0)
+    m.rebuild.mockImplementationOnce(async () => {
+      // Three live scan previews, the thumbnail grid and the export copy.
+      expect(m.destroyed).toBe(5)
+      return new Uint8Array([2])
+    })
     await def.run(ctx, f.read())
     expect(m.dpis.slice(3)).toEqual([300, 300])
     expect(m.rebuild.mock.calls[0]![1].map((r: { index: number }) => r.index)).toEqual([2, 1])

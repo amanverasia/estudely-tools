@@ -373,6 +373,7 @@ describe('ocr tool', () => {
     const { ctx, calls, ac } = setup()
     const p = def.run(ctx, opts({ review: 'review' }))
     await vi.waitFor(() => expect(document.querySelector('dialog.ocr-review textarea')).toBeTruthy())
+    expect(m.destroyed).toBe(1) // the PDF.js copy is already gone during review
     ac.abort()
     await expect(p).rejects.toMatchObject({ name: 'CancelledError' })
     expect(document.querySelector('dialog.ocr-review')).toBeNull()

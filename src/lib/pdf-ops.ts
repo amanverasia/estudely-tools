@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName, degrees } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, degrees, type PDFPage } from 'pdf-lib'
 import { dropOrphanPages, inspectDoc, neutraliseForCopy, pageObjectRefs, pruneUnreachable, type SafetyReport } from './pdf-safety'
 import { CorruptPdfError, EncryptedPdfError, ValidationError } from './errors'
 
@@ -12,6 +12,35 @@ export async function loadPdf(input: Uint8Array): Promise<PDFDocument> {
     if (name === 'EncryptedPDFError' || /encrypted/i.test((e as Error)?.message ?? '')) throw new EncryptedPdfError('encrypted')
     throw new CorruptPdfError('unreadable')
   }
+}
+
+// pdf-lib normalises a page on its first draw: it inserts q/Q into /Contents
+// and writes into these resource maps, which may be shared or inherited.
+// Detach just the mutable containers, keeping the original streams by reference.
+export function preparePageForDrawing(page: PDFPage): void {
+  const contents = page.node.Contents()
+  if (contents instanceof PDFArray) page.node.set(PDFName.Contents, contents.clone())
+  const annotations = page.node.Annots()
+  if (annotations) page.node.set(PDFName.Annots, annotations.clone())
+  const resources = page.node.Resources()?.clone()
+  if (!resources) return
+  for (const key of [PDFName.Font, PDFName.XObject, PDFName.ExtGState]) {
+    const map = resources.lookupMaybe(key, PDFDict)
+    if (map) resources.set(key, map.clone())
+  }
+  page.node.set(PDFName.Resources, resources)
+}
+
+export function drawingPages(doc: PDFDocument, indices?: number[]): PDFPage[] {
+  const all = doc.getPages()
+  const pages = indices?.map(i => {
+    const page = all[i]
+    if (!Number.isInteger(i) || !page) throw new ValidationError(`Page ${i + 1} doesn't exist: this PDF has ${all.length} pages.`)
+    return page
+  }) ?? all
+  if (!pages.length) throw new ValidationError('Choose at least one page.')
+  for (const page of new Set(pages)) preparePageForDrawing(page)
+  return pages
 }
 
 // The copy tools build a new document. pdf-lib would stamp it with its own name and URL and
@@ -35,9 +64,8 @@ export function applyInfo(out: PDFDocument, infos: Info[]) {
 
 const save = (doc: PDFDocument) => doc.save({ useObjectStreams: true })
 
-// Documents built by copying pages: after the guard, the output holds exactly
-// the pages it should (dropOrphanPages) and nothing unreachable (pruneUnreachable),
-// so no removed page or its content can ship as a hidden object.
+// Drop unreachable objects after all new streams have been embedded. This is
+// not sanitisation: a kept page can still reference hidden or shared content.
 export async function saveCopy(doc: PDFDocument) {
   await doc.flush()
   pruneUnreachable(doc)

@@ -8,7 +8,7 @@ import { translate } from './i18n/translate'
 import { initTheme } from './theme'
 import { isDirty, LEAVE_MESSAGE } from './lib/dirty'
 import { clearPending } from './lib/handoff'
-import { onRoute } from './router'
+import { onRoute, parseRoute, type Route } from './router'
 import { mountShell } from './shell'
 import { homeView } from './views/home'
 import { aboutView } from './views/about'
@@ -28,29 +28,32 @@ document.addEventListener('keydown', openToolsShortcut)
 // The skip link must only move focus: a '#main' hash would be parsed as a route
 // and replace (and dispose) the current page.
 document.querySelector<HTMLAnchorElement>('.skip-link')?.addEventListener('click', e => { e.preventDefault(); main.focus() })
-// Leaving a tool clears its files and results (nothing is stored), so ask first. The
-// question has to come before the hash changes: by hashchange the old page is already gone.
+function confirmLeave(destination?: Route, sizeAction = false) {
+  if (!isDirty(false, destination)) return true
+  const message = sizeAction
+    ? 'Open with these settings? Compatible inputs will follow. Other unsaved changes and results will be cleared.'
+    : hasWorkspace() ? 'Leave this tool? Only files kept in the workspace will remain.' : LEAVE_MESSAGE
+  return window.confirm(translate(message))
+}
+// Ask before link handlers fill the handoff slot or dismiss the palette.
 document.addEventListener('click', e => {
   if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
   const a = (e.target as Element | null)?.closest?.('a')
   const href = a?.getAttribute('href') ?? ''
-  if (!a || a.target === '_blank' || !href.startsWith('#/') || href === location.hash || a.dataset.handoff || !isDirty()) return // a handoff link carries the result along, so there is nothing to ask
-  const message = a.dataset.sizeAction
-    ? 'Open with these settings? Compatible inputs will follow. Other unsaved changes and results will be cleared.'
-    : hasWorkspace() ? 'Leave this tool? Only files kept in the workspace will remain.' : LEAVE_MESSAGE
-  if (!window.confirm(translate(message))) e.preventDefault()
+  if (!a || a.target === '_blank' || !href.startsWith('#/') || href === location.hash || a.dataset.handoff) return
+  if (!confirmLeave(parseRoute(href), !!a.dataset.sizeAction)) e.preventDefault()
 }, true)
 window.addEventListener('beforeunload', e => {
   if (!isDirty() && !hasWorkspace()) return
   e.preventDefault()
   e.returnValue = '' // the browser shows its own wording; nothing about the files is included
 })
-let dispose: (() => void) | null = null
+let dispose: ((next: Route) => void) | null = null
 const SUFFIX = 'Estudely Tools'
 
 onRoute(route => {
   document.querySelector<HTMLDialogElement>('.commands[open]')?.close()
-  dispose?.(); dispose = null
+  dispose?.(route); dispose = null
   main.replaceChildren()
   switch (route.name) {
     case 'home': dispose = homeView(main); document.title = `${SUFFIX} — Free tools that run on your device`; break
@@ -92,4 +95,8 @@ onRoute(route => {
   if (route.name === 'category') main.focus()
   else main.querySelector<HTMLElement>('h1')?.focus()
   window.scrollTo(0, 0)
+}, route => {
+  // Browsing categories can keep a Home draft. Traversing history to a
+  // tool, unlike clicking its link, must never replay a file handoff.
+  return confirmLeave(route.name === 'home' || route.name === 'category' ? route : undefined)
 })

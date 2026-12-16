@@ -1,11 +1,11 @@
 // Walks dist/, writes dist-manifest.json at the repo root (outside dist, so it
 // is not deployed; deterministic: no timestamp, so it only changes when dist/ changes), and with --check enforces the
 // Workers Static Assets free-plan limits and the no-remote-code rule.
-import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkFiles, checkServiceWorker } from './manifest-lib.mjs'
+import { assetInfo } from './precache-lib.mjs'
 
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url))
 const OUT = fileURLToPath(new URL('../dist-manifest.json', import.meta.url))
@@ -17,11 +17,10 @@ if (!existsSync(DIST)) {
 
 const walk = d => readdirSync(d).flatMap(n => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p] })
 
-const files = walk(DIST).map(p => {
-  const b = readFileSync(p)
-  return { path: relative(DIST, p).split('\\').join('/'), bytes: b.length, sha256: createHash('sha256').update(b).digest('hex') }
-})
-files.sort((a, b) => a.path.localeCompare(b.path))
+const assets = walk(DIST).map(p => assetInfo(relative(DIST, p).split('\\').join('/'), readFileSync(p)))
+assets.sort((a, b) => a.path.localeCompare(b.path))
+// The release record describes bytes on disk; decoded OCR hashes are worker metadata only.
+const files = assets.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }))
 const totalBytes = files.reduce((s, f) => s + f.bytes, 0)
 const largest = files.reduce((m, f) => (m === null || f.bytes > m.bytes ? f : m), null)
 // Growth since the last recorded release (dist-manifest.json is committed only with a release).
@@ -38,7 +37,7 @@ if (process.argv.includes('--check')) {
   const sw = join(DIST, 'sw.js')
   const errs = [
     ...checkFiles(files, path => readFileSync(join(DIST, path), 'utf8')),
-    ...checkServiceWorker(existsSync(sw) ? readFileSync(sw, 'utf8') : null, new Set(files.map(f => f.path))),
+    ...checkServiceWorker(existsSync(sw) ? readFileSync(sw, 'utf8') : null, assets),
   ]
   if (errs.length) {
     console.error('manifest check FAILED:\n  ' + errs.join('\n  '))

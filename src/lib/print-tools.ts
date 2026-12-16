@@ -1,6 +1,7 @@
-import { PDFDocument, PDFName, StandardFonts, degrees, grayscale, type PDFPage } from 'pdf-lib'
+import { PDFDocument, PDFName, StandardFonts, grayscale, type PDFPage } from 'pdf-lib'
 import { ValidationError } from './errors'
 import { effectiveBox, toUserSpace, visualSize } from './geometry'
+import { drawInCell, embedVisual } from './page-layout'
 import { targetIndices } from './page-workspace'
 import { applyInfo, copyKept, infoOf, loadPdf, saveCopy, type Report } from './pdf-ops'
 import { userUnit } from './pdf-stamp'
@@ -127,19 +128,7 @@ export async function contactSheet(input: Uint8Array, opts: SheetOptions): Promi
     const col = slot % opts.cols, row = Math.floor(slot / opts.cols)
     const centre = margin + col * cellWidth + cw / 2
     const bottom = height - margin - row * cellHeight - ch
-    const { box, rotation, width: vw, height: vh } = visible(page)
-    const scale = Math.min(cw / vw, ch / vh)
-    const w = vw * scale, h = vh * scale
-    const frame = { x: centre - w / 2, y: bottom + (ch - h) / 2, width: w, height: h }
-    if (page.node.Contents()) {
-      const image = await out.embedPage(page, {
-        left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height,
-      })
-      // drawPage rotates about its origin. Map the original bottom-left to
-      // the correct corner of the fitted rectangle before turning clockwise.
-      const [x, y] = toUserSpace(frame, -rotation, 0, 0)
-      sheet.drawPage(image, { x, y, xScale: scale, yScale: scale, rotate: degrees(-rotation) })
-    }
+    const frame = drawInCell(sheet, embedVisual(page), { x: centre - cw / 2, y: bottom, width: cw, height: ch })
     sheet.drawRectangle({ ...frame, borderColor: grayscale(0.72), borderWidth: 0.5 })
     const text = `Page ${indices[i]! + 1}`
     const size = Math.min(9, cw / font.widthOfTextAtSize(text, 1))

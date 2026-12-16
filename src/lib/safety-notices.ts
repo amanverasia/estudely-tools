@@ -56,7 +56,9 @@ export function safetyNotices(toolId: ToolId, files: Inspected[]): string[] {
       const withIt = seen.filter(f => f.safety[key]).map(f => f.name)
       if (withIt.length) { what.push(label); withIt.forEach(n => names.add(n)) }
     }
-    if (what.length) out.push(`The output is a new PDF built from the pages. ${what.join(', ')} in ${list([...names])} ${what.length === 1 && names.size === 1 ? 'is' : 'are'} not copied.`)
+    if (what.length) out.push(`The output is a new PDF built from the pages. ${what.join(', ')} in ${list([...names])} ${what.length === 1 && what[0] === 'dynamic (XFA) form data' ? 'is' : 'are'} not copied.`)
+    if (!['merge', 'interleave', 'reorder'].includes(toolId) && seen.some(f => f.safety.hasPageXObjects))
+      out.push('Shared images can remain in the PDF when their use is unclear. Do not rely on page selection to remove sensitive content.')
     if (scripts.length) out.push(`${list(scripts)} ${verb(scripts, 'has', 'have')} JavaScript or launch actions. They are removed from the output.`)
   } else if (effect === 'edit' && scripts.length) {
     out.push(`${list(scripts)} ${verb(scripts, 'has', 'have')} JavaScript or launch actions. They are kept in the output and are not run here.`)

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { createCanvas } from '@napi-rs/canvas'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { expect, type Page, test } from '@playwright/test'
-import { fx, openTool, readZip, runAndDownload } from './helpers'
+import { PDFName, PDFRawStream } from 'pdf-lib'
+import { fx, openTool, pdfDoc, readZip, runAndDownload } from './helpers'
 
 function signature() {
   const canvas = createCanvas(240, 100)
@@ -100,4 +101,41 @@ test('exam kit: a partial correction matches the signature in the ZIP and resets
   await expect(strength(page)).toHaveValue('90')
   await expect(page.locator('.utility-options .preview img')).toHaveCount(2)
   await expect(before(page)).toBeVisible()
+})
+
+test('the A4 sheet preserves broad and thin grey strokes like a plain JPEG on white', async ({ page }) => {
+  await openTool(page, 'photo-signature')
+  // The 50 × 18 mm box at 300 dpi is an exact fit for this signature.
+  const ink = createCanvas(591, 213)
+  const g = ink.getContext('2d')
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, ink.width, ink.height)
+  g.fillStyle = '#999'
+  const strokes = [[48, 24], [152, 4]] as const
+  for (const [y, h] of strokes) g.fillRect(64, y, 463, h)
+  await page.locator('.drop input').setInputFiles([
+    { name: 'photo.png', mimeType: 'image/png', buffer: createCanvas(413, 531).toBuffer('image/png') },
+    { name: 'ink.png', mimeType: 'image/png', buffer: ink.toBuffer('image/png') },
+  ])
+  const doc = await pdfDoc((await runAndDownload(page)).path)
+  const images = doc.context.enumerateIndirectObjects().map(([, obj]) => obj)
+    .filter((obj): obj is PDFRawStream => obj instanceof PDFRawStream && obj.dict.get(PDFName.of('Filter')) === PDFName.of('DCTDecode'))
+  expect(images).toHaveLength(1)
+  const sheet = await loadImage(Buffer.from(images[0]!.contents))
+  expect([sheet.width, sheet.height]).toEqual([2480, 3508])
+  const control = await loadImage(ink.toBuffer('image/jpeg', 96))
+  const sample = createCanvas(ink.width, ink.height).getContext('2d')
+  function means() {
+    return strokes.map(([y, h]) => {
+      const pixels = sample.getImageData(96, y, 399, h).data
+      let sum = 0
+      for (let i = 0; i < pixels.length; i += 4) sum += pixels[i]!
+      return sum / (399 * h)
+    })
+  }
+  sample.drawImage(control, 0, 0)
+  const expected = means()
+  // Centred horizontally, 16 mm top margin + 45 mm photo + 12 mm gap.
+  sample.drawImage(sheet, -Math.round((sheet.width - ink.width) / 2), -Math.round(73 * 300 / 25.4))
+  for (const [i, mean] of means().entries()) expect(Math.abs(mean - expected[i]!)).toBeLessThan(4)
 })

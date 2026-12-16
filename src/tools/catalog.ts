@@ -1,6 +1,6 @@
+import { certificateProblem, examFiles } from '../lib/exam-files'
 import { isAudio, isImage, isSupported, type FileLike } from '../lib/file-kind'
 import { maxAudio, maxDigest, maxEncrypted, maxOutputs, maxPlain, maxTemplate, maxText, maxZipTotal } from '../lib/file-limits'
-import { MAX_IMAGES } from '../lib/image-names'
 import { TOOLS } from './registry'
 import { makeToolSearch } from './search'
 import type { ToolMeta } from './types'
@@ -135,8 +135,9 @@ export function accepts(t: Utility, files: (FileLike & { size: number })[]) {
     case 'application': {
       // The CSV list has its own picker. Only hand off the template.
       if (t.id === 'personalise') return files.every(f => isSupported(f) && f.size > 0 && f.size <= maxTemplate)
-      const images = files.filter(isImage).length
-      return files.every(isSupported) && images >= 2 && images - 2 <= MAX_IMAGES
+      if (!files.every(isSupported)) return false
+      const { signature, certificates } = examFiles(files)
+      return !!signature && !certificateProblem(certificates)
     }
     case 'text': return files.every(f => isText(f) && f.size <= maxText)
     case 'zip': return files.every(f => f.type === 'application/zip' || /\.zip$/i.test(f.name))

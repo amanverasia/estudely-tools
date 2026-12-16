@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { normalizeImage } from './image'
 import { jpegDensity, pngDensity } from './image-density'
 
 const be = (n: number, bytes: number) => Array.from({ length: bytes }, (_, i) => (n >>> (8 * (bytes - 1 - i))) & 0xff)
@@ -31,6 +32,13 @@ function png(withPhys: number | null): Uint8Array {
 }
 
 describe('image density', () => {
+  it('keeps print density and byte identity for buffered photos and scans', async () => {
+    for (const bytes of [exifJpeg(300, 2), png(11811)]) {
+      const direct = await normalizeImage(bytes)
+      expect(direct.bytes).toBe(bytes)
+      expect(direct.dpi).toBeCloseTo(300, 0)
+    }
+  })
   it('reads EXIF XResolution in inches and centimetres', () => {
     expect(jpegDensity(exifJpeg(300, 2))).toBe(300)
     expect(jpegDensity(exifJpeg(118, 3))).toBeCloseTo(299.7, 1)

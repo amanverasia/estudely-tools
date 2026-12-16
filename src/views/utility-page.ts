@@ -1,12 +1,13 @@
 import { LARGE_FILE_WARN, LARGE_FILE_WARN_BYTES, PRIVACY_LINE } from '../copy'
 import { h } from '../dom'
+import { translate } from '../i18n/translate'
 import { OpsClient } from '../job/ops-client'
 import { type OutputFile, Task } from '../job/task'
 import { abortable } from '../lib/abortable'
 import { setDirtyProbe } from '../lib/dirty'
 import { userMessage, ValidationError } from '../lib/errors'
 import { offerSelection, takeIntake } from '../lib/handoff'
-import { isImage, isSupported } from '../lib/file-kind'
+import { audioAccept, isImage, isSupported } from '../lib/file-kind'
 import { maxText } from '../lib/file-limits'
 import { categories, type Utility } from '../tools/catalog'
 import { dropzone } from '../ui/dropzone'
@@ -87,6 +88,7 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
   let job: AbortController | undefined
   let saved = new AbortController()
   let dirty = false
+  let loadedText = ''
   let reading = false
   const options = h('div', { class: 'options utility-options' })
   const text = h('textarea', { rows: 8, placeholder: 'Paste or type here…', spellcheck: 'false',
@@ -101,13 +103,16 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
   const warning = h('div')
   const validation = h('div', { class: 'hint', 'aria-live': 'polite' })
   const folder = h('input', { class: 'sr-only', type: 'file', webkitdirectory: true, multiple: true })
-  const list = fileList(selected, { reorderable: meta.max > 1, onChange: () => refreshSelection() })
+  const list = fileList(selected, { reorderable: meta.max > 1, onChange: () => {
+    refreshSelection()
+    if (!selected.inputs.length) drop.input.focus()
+  } })
   const skipped = h('div', { 'aria-live': 'polite' })
   const drop = dropzone({ accept: meta.input === 'image' ? 'image' : meta.input === 'application' ? 'mixed' : 'any',
     multiple: meta.max > 1, status, onFiles: choose, label: isText ? 'Open a text file' : undefined,
     onSkipped: msg => skipped.replaceChildren(...(msg ? [h('p', { class: 'notice' }, msg)] : [])) })
   if (meta.input === 'zip') drop.input.accept = '.zip,application/zip'
-  if (meta.input === 'audio') drop.input.accept = 'audio/*,.aac,.flac,.m4a,.mp3,.oga,.ogg,.opus,.wav,.wave,.weba'
+  if (meta.input === 'audio') drop.input.accept = audioAccept
   if (isText) drop.input.accept = 'text/*,.txt,.md,.csv,.json,.tsv,.xml,.log,.srt,.vtt'
   status.loading('Loading tool…')
   const form = h('form', { autocomplete: 'off', spellcheck: 'false', class: 'utility-form' },
@@ -128,9 +133,11 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
     result.replaceChildren()
     task.clearOutputs()
   }
-  function changed() {
+  function changed(event?: Event) {
     if (page.signal.aborted || job) return
-    dirty = true
+    // The primary draft and independently edited fields (e.g. Revised text)
+    // have different lifetimes. Removing the file only clears the former.
+    if (event?.target !== text) dirty = true
     if (result.childElementCount) discard()
     if (!reading) status.idle()
     if (operation?.validate) validate()
@@ -161,7 +168,7 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
     const size = files.reduce((n, f) => n + f.size, 0)
     warning.replaceChildren(...(size > LARGE_FILE_WARN_BYTES ? [h('p', { class: 'notice' }, LARGE_FILE_WARN(size))] : []))
     if (operation) status.idle(files.length < meta.min ? `Select ${meta.min === 1 ? 'a file' : `at least ${meta.min} files`} to begin.` : '')
-    if (isText && !files.length) { text.value = ''; text.dispatchEvent(new Event('input')); dirty = false }
+    if (isText && !files.length) { text.value = loadedText = ''; text.dispatchEvent(new Event('input')) }
     operation?.selection?.(files)
     sync()
   }
@@ -180,6 +187,7 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
     if (!isText) {
       if (meta.max === 1) selected.inputs = []
       for (const file of files) selected.add(file)
+      list.render()
       refreshSelection()
       return
     }
@@ -188,11 +196,30 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
     const mine = ++generation
     reading = true; sync()
     status.busy('Reading text…')
-    files[0]!.text().then(value => {
+    files[0]!.arrayBuffer().then(bytes => {
       if (mine !== generation) return
+      let value = ''
+      try { value = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+      catch {
+        // Text encoding can read the original bytes with a different decoder.
+        // Leave its editor empty rather than substituting replacement characters.
+        if (meta.id !== 'encoding') {
+          reading = false; sync()
+          status.error('Choose a UTF-8 file. Use Text encoding to convert other encodings first.')
+          return
+        }
+      }
+      if (text.value !== loadedText && !window.confirm(translate('Replace your edited text with the new file? Your edits and results will be cleared.'))) {
+        reading = false; sync()
+        status.idle('Cancelled.')
+        text.focus()
+        return
+      }
       selected.inputs = []
       selected.add(files[0]!)
+      list.render()
       text.value = value
+      loadedText = text.value // The textarea normalises line endings.
       text.dispatchEvent(new Event('input'))
       reading = false; refreshSelection()
       if (!operation) status.loading('Loading tool…')
@@ -265,7 +292,7 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
   function clearTask() {
     sizeRequest = undefined
     stop(); editor.abort(); ops.dispose(); operation = undefined
-    selected.inputs = []; dirty = false; skipped.replaceChildren(); refreshSelection()
+    selected.inputs = []; list.render(); dirty = false; skipped.replaceChildren(); refreshSelection()
     status.idle(clearedMessage())
     void load()
     if (isText) text.focus(); else if (meta.input !== 'none') drop.input.focus()
@@ -299,9 +326,9 @@ export function utilityPage(root: HTMLElement, meta: Utility) {
   }
   offerSelection(() => selected.files(), page.signal)
   choose(intake.files)
-  setDirtyProbe(() => dirty || reading || !!job || !!selected.inputs.length || !!task.outputs.length)
+  setDirtyProbe(() => dirty || reading || !!job || !!selected.inputs.length || !!task.outputs.length || text.value !== loadedText)
   return () => {
     page.abort(); editor.abort(); stop(); ops.dispose(); offline.dispose()
-    selected.inputs = []; text.value = ''; setDirtyProbe(null); root.replaceChildren()
+    selected.inputs = []; text.value = loadedText = ''; setDirtyProbe(null); root.replaceChildren()
   }
 }

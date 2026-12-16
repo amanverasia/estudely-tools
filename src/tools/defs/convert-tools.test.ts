@@ -65,6 +65,42 @@ describe('images-to-pdf', () => {
     expect(pages[0]!.getWidth()).toBeGreaterThan(pages[0]!.getHeight())
     expect(pages[1]!.getHeight()).toBeGreaterThan(pages[1]!.getWidth())
   })
+  it('reuses the original JPEG and PNG bytes and transfers only a redraw, including on rerun', async () => {
+    const files = [...imgs, file('m.jpg', fx('landscape-orient5.jpg'), 'image/jpeg'), file('f.webp', new Uint8Array([1]), 'image/webp')]
+    const drawImage = vi.fn(), close = vi.fn()
+    const decode = vi.fn(async (_blob: Blob) => ({ width: 1, height: 1, close }))
+    vi.stubGlobal('createImageBitmap', decode)
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() { return { drawImage } }
+      async convertToBlob() { return new Blob([PNG_1X1]) }
+    })
+    const run = vi.fn(async (_op: string, [batch]: OpArgs['imagesToPdf'], _signal: AbortSignal, { transfer }: { transfer: Transferable[] }) => {
+      imgs.forEach((f, index) => expect(batch[index]!.bytes).toBe(f.bytes))
+      expect(transfer).toEqual([batch[3]!.bytes.buffer, batch[4]!.bytes.buffer])
+      expect(batch.slice(3).map(img => img.type)).toEqual(['image/png', 'image/png'])
+      structuredClone(batch, { transfer })
+      expect(batch[3]!.bytes.byteLength).toBe(0)
+      expect(files.every(f => f.bytes.byteLength === f.size)).toBe(true)
+      return new Uint8Array([1])
+    })
+    try {
+      const job = { ...ctx(files), ops: { run } as unknown as OpsClient }
+      for (let n = 0; n < 2; n++) await imagesToPdfDef.run(job, { pageSize: 'a4', margin: 0 })
+      expect(run).toHaveBeenCalledTimes(2)
+      expect(decode.mock.calls.map(([blob]) => blob.type)).toEqual(['image/jpeg', 'image/webp', 'image/jpeg', 'image/webp'])
+      expect(drawImage).toHaveBeenCalledTimes(4)
+      expect(close).toHaveBeenCalledTimes(4)
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('keeps the originals available after cancelling the conversion loop', async () => {
+    const ac = new AbortController()
+    const run = vi.fn()
+    const job = { ...ctx(imgs), signal: ac.signal, progress: () => ac.abort(), ops: { run } as unknown as OpsClient }
+    await expect(imagesToPdfDef.run(job, { pageSize: 'fit', margin: 0 })).rejects.toMatchObject({ name: 'CancelledError' })
+    expect(run).not.toHaveBeenCalled()
+    const [out] = await go(imagesToPdfDef, imgs)
+    expect(await pageCount(out!.bytes as Uint8Array)).toBe(3)
+  })
   it('warns per file when a mirrored (orientation 5) JPEG cannot be decoded by the browser', async () => {
     const warn = vi.fn()
     const files = [file('m.jpg', fx('landscape-orient5.jpg'), 'image/jpeg'), imgs[0]!]

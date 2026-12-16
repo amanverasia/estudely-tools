@@ -1,13 +1,11 @@
 import Papa from 'papaparse'
 import { ValidationError } from '../lib/errors'
-
-const MAX_CELLS = 200_000
-const TOO_LARGE = 'Use a smaller table. The limit is 2 million input characters and 200,000 cells.'
+import { inputLimit, parseJsonRecords, tableCellLimit, tableSizeError } from './json-workbench-core'
 
 // Parse strings only. In particular a URL in a one-column CSV is a cell, never
 // a location for Papa to download. Keep headers as ordinary text, not keys.
 export function readRows(text: string, delimiter = ',', allowUneven = false) {
-  if (text.length > 2_000_000) throw new ValidationError(TOO_LARGE)
+  if (text.length > inputLimit) throw new ValidationError(tableSizeError)
   const rows: string[][] = []
   const bom = text.startsWith('\uFEFF') ? 1 : 0
   let cells = 0, start = bom
@@ -21,7 +19,7 @@ export function readRows(text: string, delimiter = ',', allowUneven = false) {
       start = bom + meta.cursor
       if (blank) return
       cells += data.length
-      if (cells > MAX_CELLS) throw new ValidationError(TOO_LARGE)
+      if (cells > tableCellLimit) throw new ValidationError(tableSizeError)
       if (!allowUneven && rows.length && data.length !== rows[0]!.length) {
         throw new ValidationError('Use the same number of cells on each row. Quote values that contain separators or line breaks.')
       }
@@ -53,30 +51,17 @@ export function csvToJson(rows: string[][], header: boolean) {
 }
 
 export function jsonToRows(text: string) {
-  if (text.length > 2_000_000) throw new ValidationError(TOO_LARGE)
-  let parsed: unknown
-  try { parsed = JSON.parse(text.trim()) } catch {
-    throw new ValidationError('Check the JSON syntax. Use an array of records with double-quoted keys.')
-  }
-  const shape = 'Use a non-empty JSON array of flat records. Values can be text, numbers, true, false or null.'
-  if (!Array.isArray(parsed) || !parsed.length) throw new ValidationError(shape)
-  const records = parsed as Record<string, unknown>[]
-  const columns = new Set<string>()
+  const { columns, records } = parseJsonRecords(text)
+  const rows = [[...columns.keys()]]
   for (const record of records) {
-    if (!record || typeof record !== 'object' || Array.isArray(record)) throw new ValidationError(shape)
-    for (const [key, value] of Object.entries(record)) {
-      if (value !== null && typeof value === 'object') throw new ValidationError(shape)
-      if (typeof value === 'number' && (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER)) {
-        throw new ValidationError('Put large numbers in quotes to preserve them as text.')
-      }
-      columns.add(key)
+    const row = Array<string>(columns.size).fill('')
+    for (const { key, token } of record.children!) {
+      // Only strings need unescaping. Numeric tokens must never pass through Number.
+      if (token !== 'null') row[columns.get(JSON.parse(key!))!] = token.startsWith('"') ? JSON.parse(token) : token
     }
-    // A sparse array of records can expand dramatically into a rectangular table.
-    if ((records.length + 1) * columns.size > MAX_CELLS) throw new ValidationError(TOO_LARGE)
+    rows.push(row)
   }
-  if (!columns.size) throw new ValidationError(shape)
-  const keys = [...columns]
-  return [keys, ...records.map(record => keys.map(k => Object.hasOwn(record, k) ? String(record[k] ?? '') : ''))]
+  return rows
 }
 
 function column(rows: string[][], header: boolean, choice: string) {
@@ -92,13 +77,46 @@ function column(rows: string[][], header: boolean, choice: string) {
   throw new ValidationError('Choose a column by its number (starting at 1) or a unique header name.')
 }
 
-function numeric(cell: string) {
+interface Decimal { sign: number; digits: string; order: number }
+
+// Keep the significant digits and the position of the decimal point relative
+// to them. Sorting needs neither a floating-point conversion nor zero padding.
+function numeric(cell: string): Decimal | undefined {
   // Extract tables protects signed numbers with a leading apostrophe. Accept
   // that prefix only for numeric analysis, leaving the actual cell untouched.
   const value = cell.trim().replace(/^'\s*(?=[+-])/, '')
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return undefined
-  const n = Number(value)
-  return Number.isFinite(n) ? n : undefined
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value)
+  if (!match || (!match[2] && !match[3])) return undefined
+  const whole = match[2]!, digits = whole + (match[3] ?? '')
+  const first = digits.search(/[1-9]/)
+  if (first < 0) return { sign: 0, digits: '', order: 0 }
+  let end = digits.length
+  while (digits[end - 1] === '0') end--
+  const exponent = Number(match[4] ?? 0)
+  const order = exponent + (whole.length - first)
+  if (!Number.isSafeInteger(exponent) || !Number.isSafeInteger(order)) {
+    throw new ValidationError('A number has an exponent too large to compare exactly.')
+  }
+  return { sign: match[1] === '-' ? -1 : 1, digits: digits.slice(first, end), order }
+}
+
+function compareNumbers(x: Decimal, y: Decimal) {
+  const digits = x.digits === y.digits ? 0 : x.digits < y.digits ? -1 : 1
+  return x.sign - y.sign || x.sign * (x.order - y.order || digits)
+}
+
+const MIN_NORMAL = 2 ** -1022
+
+function analysisValue({ sign, digits, order }: Decimal) {
+  if (!sign) return 0
+  // The report displays 15 significant digits for fractions. Whole numbers
+  // can use the full safe integer range. Exclude underflow and subnormals.
+  const exponent = order - digits.length
+  const n = Number(`${digits}e${exponent}`)
+  if (n < MIN_NORMAL || n > Number.MAX_SAFE_INTEGER || (exponent < 0 && digits.length > 15)) {
+    throw new ValidationError('A value or result is too large, too small or would lose precision. Use safe integers or decimals with at most 15 significant digits.')
+  }
+  return sign * n
 }
 
 interface Cleaning {
@@ -128,12 +146,14 @@ export function cleanRows(rows: string[][], opts: Cleaning) {
   if (sort !== 'none') {
     const index = column(rows, header, opts.sortColumn.trim() || '1')
     const collator = new Intl.Collator(undefined, { numeric: true })
-    result.sort((a, b) => {
-      const x = numeric(a[index]!), y = numeric(b[index]!)
-      const order = x === undefined && y === undefined ? collator.compare(a[index]!, b[index]!)
-        : x === undefined ? 1 : y === undefined ? -1 : x - y
+    const keyed = result.map(row => ({ row, number: numeric(row[index]!) }))
+    keyed.sort((a, b) => {
+      const x = a.number, y = b.number
+      const order = x === undefined && y === undefined ? collator.compare(a.row[index]!, b.row[index]!)
+        : x === undefined ? 1 : y === undefined ? -1 : compareNumbers(x, y)
       return sort === 'asc' ? order : -order
     })
+    for (const [i, { row }] of keyed.entries()) result[i] = row
   }
   if (header) result.unshift(tidy(rows[0]!))
   return result
@@ -145,14 +165,20 @@ export function series(rows: string[][], header: boolean, choice: string, labels
   const data = header ? rows.slice(1) : rows
   const chart = labels !== undefined
   const label = labels?.trim() ? column(rows, header, labels) : 0
-  // For charts prefer a numeric column other than the category labels.
-  const auto = () => rows[0]!.findIndex((_, i) => (!chart || i !== label) &&
-    data.some(row => numeric(row[i]!) !== undefined))
-  const index = choice.trim() ? column(rows, header, choice) : Math.max(0, auto())
+  function auto() {
+    const hasNumbers = (i: number) => data.some(row => numeric(row[i]!) !== undefined)
+    // Prefer columns to the right of the labels, then earlier columns. A
+    // single numeric column can still use row numbers as its labels.
+    for (let i = chart ? label + 1 : 0; i < rows[0]!.length; i++) if (hasNumbers(i)) return i
+    for (let i = 0; i < label; i++) if (hasNumbers(i)) return i
+    return label
+  }
+  const index = choice.trim() ? column(rows, header, choice) : auto()
   const points: Point[] = []
   for (const [i, row] of data.entries()) {
-    const value = numeric(row[index]!)
-    if (value === undefined) continue
+    const number = numeric(row[index]!)
+    if (!number) continue
+    const value = analysisValue(number)
     const name = chart && (index !== label || labels?.trim()) ? row[label]!.trim() : ''
     points.push({ label: name || String(i + 1), value })
   }
@@ -161,19 +187,32 @@ export function series(rows: string[][], header: boolean, choice: string, labels
   return { title, points, skipped: data.length - points.length }
 }
 
+// Even two individually safe decimals can lose their difference in binary
+// arithmetic. Accepted values round-trip through String and have bounded
+// exponents, so sum integer coefficients at a common decimal scale.
+function decimalSum(values: number[], halve = false) {
+  let total = 0n, scale = 0
+  for (const value of values) {
+    if (value === 0) continue
+    const number = numeric(String(value))
+    if (!number) throw new ValidationError('Use finite numbers for statistics.')
+    const places = number.digits.length - number.order
+    if (places > scale) {
+      total *= 10n ** BigInt(places - scale)
+      scale = places
+    }
+    total += BigInt(number.sign) * BigInt(number.digits) * 10n ** BigInt(scale - places)
+  }
+  if (halve) { total *= 5n; scale++ }
+  return analysisValue(numeric(`${total}e-${scale}`)!)
+}
+
 export function statistics(points: Point[]) {
   const values = points.map(p => p.value).sort((a, b) => a - b)
   const count = values.length
   const mid = Math.floor(count / 2)
-  const median = count % 2 ? values[mid]! : values[mid - 1]! / 2 + values[mid]! / 2
-  // Compensate for small values lost when adding numbers of different magnitudes.
-  let sum = 0, correction = 0
-  for (const n of values) {
-    const next = sum + n
-    correction += Math.abs(sum) >= Math.abs(n) ? (sum - next) + n : (n - next) + sum
-    sum = next
-  }
-  sum += correction
-  if (!Number.isFinite(sum)) throw new ValidationError('The total is too large to calculate here.')
-  return { count, sum, mean: sum / count, median, minimum: values[0]!, maximum: values[count - 1]! }
+  const median = count % 2 ? values[mid]! : decimalSum([values[mid - 1]!, values[mid]!], true)
+  const sum = decimalSum(values), mean = sum / count
+  if (sum !== 0 && Math.abs(mean) < MIN_NORMAL) throw new ValidationError('The mean is too small to calculate without losing precision.')
+  return { count, sum, mean, median, minimum: values[0]!, maximum: values[count - 1]! }
 }

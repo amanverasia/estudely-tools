@@ -12,7 +12,8 @@ const def: ToolDef<{ indices: number[] }> = {
   async run({ files, ops, signal }, { indices }) {
     const f = files[0]!
     const bytes = await ops.run('selectPages', [f.bytes, indices], signal)
-    return [{ name: outName(f.name, `pages-${formatRange(indices)}`, 'pdf'), type: 'application/pdf', bytes }]
+    const name = outName(f.name, `pages-${formatRange(indices)}`, 'pdf', 'extracted')
+    return [{ name, type: 'application/pdf', bytes }]
   },
 }
 export default def

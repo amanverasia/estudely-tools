@@ -1,9 +1,9 @@
 import {
-  PDFArray, PDFContentStream, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber,
-  PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream, degrees,
-  type PDFEmbeddedPage, type PDFObject, type PDFPage, type TransformationMatrix,
+  PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString,
+  concatTransformationMatrix, degrees, popGraphicsState, pushGraphicsState, type PDFObject, type PDFPage,
 } from 'pdf-lib'
-import { unzlibSync } from 'fflate'
+import { pageContentBytes } from './page-content'
+import { drawInCell, embedVisual } from './page-layout'
 import { applyInfo, copyKept, infoOf, loadPdf, saveCopy } from './pdf-ops'
 import { userUnit } from './pdf-stamp'
 import { resolveDest } from './pdf-safety'
@@ -38,59 +38,12 @@ function normRotation(rotation: number | undefined, what: string): number {
   return r
 }
 
-// ---------------------------------------------------------------------------
-// Embedding a source page onto a new page, as displayed (CropBox honoured,
-// /Rotate baked in). pdf-lib's embedder uses the MediaBox and ignores both,
-// so the bounding box and a rotation matrix are supplied explicitly: the
-// matrix maps a point in the source page's user space to its displayed
-// position inside the visible box (see geometry.toUserSpace).
-
-interface EmbeddedVisual { emb: PDFEmbeddedPage | null; width: number; height: number }
-
-function rotationMatrix(box: Box, rotation: number): TransformationMatrix {
-  const { x, y, width: w, height: h } = box
-  switch (norm360(rotation)) {
-    case 90: return [0, -1, 1, 0, -y, x + w]
-    case 180: return [-1, 0, 0, -1, x + w, y + h]
-    case 270: return [0, 1, -1, 0, y + h, -x]
-    default: return [1, 0, 0, 1, -x, -y]
-  }
-}
-
-async function embedVisual(out: PDFDocument, page: PDFPage): Promise<EmbeddedVisual> {
-  const box = effectiveBox(page.getCropBox(), page.getMediaBox())
-  const [width, height] = visualSize(box, page.getRotation().angle)
-  // A page with no contents has nothing to draw; embedPage would refuse it.
-  if (page.node.lookup(PDFName.of('Contents')) === undefined) return { emb: null, width, height }
-  const emb = await out.embedPage(
-    page,
-    { left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height },
-    rotationMatrix(box, page.getRotation().angle),
-  )
-  return { emb, width, height }
-}
-
-interface Cell { x: number; y: number; width: number; height: number }
-
-/** Draws one embedded page fitted into (or stretched to) a cell. `turn` rotates the drawing 180° in place (booklet long-edge backs). */
-function drawInCell(sheet: PDFPage, v: EmbeddedVisual, cell: Cell, mode: 'fit' | 'stretch', turn = false) {
-  if (!v.emb) return
-  const sx = mode === 'stretch' ? cell.width / v.width : Math.min(cell.width / v.width, cell.height / v.height)
-  const sy = mode === 'stretch' ? cell.height / v.height : sx
-  const dw = v.width * sx, dh = v.height * sy
-  const cx = cell.x + (cell.width - dw) / 2, cy = cell.y + (cell.height - dh) / 2
-  // drawPage rotates about the translated origin, so a 180° turn starts at the cell's top-right.
-  sheet.drawPage(v.emb, turn
-    ? { x: cx + dw, y: cy + dh, xScale: sx, yScale: sy, rotate: degrees(180) }
-    : { x: cx, y: cy, xScale: sx, yScale: sy })
-}
-
 /** Splits a sheet of the given size into a cols-by-rows grid (row 0 is the top row). */
-function gridCells(width: number, height: number, cols: number, rows: number, margin: number, gap: number): Cell[] {
+function gridCells(width: number, height: number, cols: number, rows: number, margin: number, gap: number): Box[] {
   const cw = (width - 2 * margin - (cols - 1) * gap) / cols
   const ch = (height - 2 * margin - (rows - 1) * gap) / rows
   if (!(cw > 0) || !(ch > 0)) throw new ValidationError('The margins leave no room for a page on the sheet. Use a larger sheet or fewer pages per sheet.')
-  const cells: Cell[] = []
+  const cells: Box[] = []
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
     cells.push({ x: margin + c * (cw + gap), y: height - margin - (r + 1) * ch - r * gap, width: cw, height: ch })
   return cells
@@ -223,18 +176,20 @@ export async function resizePages(input: Uint8Array, opts: ResizeOptions): Promi
   const mode = opts.mode ?? 'fit'
   if (mode !== 'fit' && mode !== 'stretch') throw new ValidationError('Choose whether pages fit inside the new size or stretch to fill it.')
   const src = await loadPdf(input)
-  const pages = src.getPages()
-  const target = new Set(targetIndices(pages.length, opts.indices))
+  const target = new Set(targetIndices(src.getPageCount(), opts.indices))
   const out = await PDFDocument.create({ updateMetadata: false })
-  const keptIdx = pages.map((_, i) => i).filter(i => !target.has(i))
-  const kept = keptIdx.length ? await copyKept(out, src, keptIdx) : []
-  let nextKept = 0
-  const embedded = new Map<number, EmbeddedVisual>()
-  for (const i of target) embedded.set(i, await embedVisual(out, pages[i]!))
-  pages.forEach((_, i) => {
-    if (!target.has(i)) { out.addPage(kept[nextKept++]!); return }
-    const sheet = out.addPage([opts.width, opts.height])
-    drawInCell(sheet, embedded.get(i)!, { x: 0, y: 0, width: opts.width, height: opts.height }, mode)
+  // One copy shares resources even between resized and untouched pages. Reuse
+  // each page reference so links cannot retain a hidden original page.
+  const pages = await copyKept(out, src, src.getPageIndices())
+  pages.forEach((page, i) => {
+    if (target.has(i)) {
+      const visual = embedVisual(page)
+      for (const key of page.node.keys()) if (key !== PDFName.Type) page.node.delete(key)
+      page.setMediaBox(0, 0, opts.width, opts.height)
+      page.node.set(PDFName.Resources, out.context.obj({}))
+      drawInCell(page, visual, { x: 0, y: 0, width: opts.width, height: opts.height }, mode)
+    }
+    out.addPage(page)
   })
   applyInfo(out, [infoOf(src)])
   return saveCopy(out)
@@ -254,11 +209,11 @@ export interface NUpOptions {
   gap?: number              // points between pages, default half the margin
 }
 
-/** The sheets N-up makes: lists of 0-based source pages, `perSheet` to a sheet. */
-export function nUpSheets(indices: number[], perSheet: number): number[][] {
+/** The sheets N-up makes: lists of source pages, `perSheet` to a sheet. */
+export function nUpSheets<T>(pages: T[], perSheet: number): T[][] {
   if (!Number.isInteger(perSheet) || perSheet < 1) throw new ValidationError('Pages per sheet must be a whole number of at least 1.')
-  const out: number[][] = []
-  for (let i = 0; i < indices.length; i += perSheet) out.push(indices.slice(i, i + perSheet))
+  const out: T[][] = []
+  for (let i = 0; i < pages.length; i += perSheet) out.push(pages.slice(i, i + perSheet))
   return out
 }
 
@@ -269,14 +224,12 @@ export async function nUpPdf(input: Uint8Array, opts: NUpOptions): Promise<Uint8
   const { m, g } = sheetDefaults(opts.width, opts.height, opts.margin, opts.gap)
   const cells = gridCells(opts.width, opts.height, opts.cols, opts.rows, m, g)
   const src = await loadPdf(input)
-  const pages = src.getPages()
-  const sheets = nUpSheets(targetIndices(pages.length, opts.indices), opts.cols * opts.rows)
+  const indices = targetIndices(src.getPageCount(), opts.indices)
   const out = await PDFDocument.create({ updateMetadata: false })
-  const embedded = new Map<number, EmbeddedVisual>()
-  for (const i of sheets.flat()) if (!embedded.has(i)) embedded.set(i, await embedVisual(out, pages[i]!))
-  for (const group of sheets) {
+  const pages = await copyKept(out, src, indices)
+  for (const group of nUpSheets(pages, opts.cols * opts.rows)) {
     const sheet = out.addPage([opts.width, opts.height])
-    group.forEach((srcIdx, slot) => drawInCell(sheet, embedded.get(srcIdx)!, cells[slot]!, 'fit'))
+    group.forEach((page, slot) => drawInCell(sheet, embedVisual(page), cells[slot]!))
   }
   applyInfo(out, [infoOf(src)])
   return saveCopy(out)
@@ -315,16 +268,17 @@ export async function bookletPdf(input: Uint8Array, opts: BookletOptions): Promi
   const { m, g } = sheetDefaults(opts.width, opts.height, opts.margin, opts.gap)
   const cells = gridCells(opts.width, opts.height, 2, 1, m, g)
   const src = await loadPdf(input)
-  const pages = src.getPages()
-  const sheets = bookletSheets(pages.length)
+  const sheets = bookletSheets(src.getPageCount())
   const out = await PDFDocument.create({ updateMetadata: false })
-  const embedded = new Map<number, EmbeddedVisual>()
-  for (const i of sheets.flatMap(s => [...s.front, ...s.back])) if (i !== null && !embedded.has(i)) embedded.set(i, await embedVisual(out, pages[i]!))
+  const pages = await copyKept(out, src, src.getPageIndices())
   for (const sheetSpec of sheets) {
     const sheet = out.addPage([opts.width, opts.height])
-    sheetSpec.front.forEach((srcIdx, slot) => { if (srcIdx !== null) drawInCell(sheet, embedded.get(srcIdx)!, cells[slot]!, 'fit') })
+    sheetSpec.front.forEach((srcIdx, slot) => { if (srcIdx !== null) drawInCell(sheet, embedVisual(pages[srcIdx]!), cells[slot]!) })
     const back = out.addPage([opts.width, opts.height])
-    sheetSpec.back.forEach((srcIdx, slot) => { if (srcIdx !== null) drawInCell(back, embedded.get(srcIdx)!, cells[slot]!, 'fit', flip === 'long') })
+    // Rotate the entire back, exchanging the two halves (including any padding).
+    if (flip === 'long') back.pushOperators(pushGraphicsState(), concatTransformationMatrix(-1, 0, 0, -1, opts.width, opts.height))
+    sheetSpec.back.forEach((srcIdx, slot) => { if (srcIdx !== null) drawInCell(back, embedVisual(pages[srcIdx]!), cells[slot]!) })
+    if (flip === 'long') back.pushOperators(popGraphicsState())
   }
   applyInfo(out, [infoOf(src)])
   return saveCopy(out)
@@ -467,97 +421,59 @@ export async function splitByBookmarks(input: Uint8Array, opts: SplitBookmarksOp
 // drawn, and no annotations. Colour or graphics-state changes alone do not
 // count, and a page we cannot decode is kept rather than guessed at.
 
-const PAINTING = new Set(['Tj', 'TJ', "'", '"', 'Do', 'sh', 'EI', 'S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*'])
+// Only recognise known non-painting instructions. Unknown operators, inline
+// images and malformed tokens are reason to keep the page, never to delete it.
+const NON_PAINTING = new Set([
+  'q', 'Q', 'cm', 'w', 'J', 'j', 'M', 'd', 'ri', 'i', 'gs',
+  'm', 'l', 'c', 'v', 'y', 'h', 're', 'n', 'W', 'W*',
+  'BT', 'ET', 'Tc', 'Tw', 'Tz', 'TL', 'Tf', 'Tr', 'Ts', 'Td', 'TD', 'Tm', 'T*',
+  'CS', 'cs', 'SC', 'SCN', 'sc', 'scn', 'G', 'g', 'RG', 'rg', 'K', 'k',
+  'MP', 'DP', 'BMC', 'BDC', 'EMC', 'BX', 'EX', 'true', 'false', 'null',
+])
+const pdfSpace = '\0\t\n\f\r '
+const delimiter = (c: string) => pdfSpace.includes(c) || '[]()<>/%{}'.includes(c)
 
 /** Whether a decoded content stream draws anything visible (exported for tests). */
 export function hasVisibleContent(data: Uint8Array): boolean {
   const s = new TextDecoder('latin1').decode(data)
-  const skipString = (i: number): number => { // s[i] === '('
-    let depth = 0
-    while (i < s.length) {
-      const c = s[i]!
-      if (c === '\\') { i += 2; continue }
-      if (c === '(') depth++
-      else if (c === ')' && --depth === 0) return i + 1
-      i++
-    }
-    return i
-  }
   let i = 0
   while (i < s.length) {
-    const c = s[i]!
+    const c = s[i++]!
     if (c === '%') { while (i < s.length && s[i] !== '\n' && s[i] !== '\r') i++; continue }
-    if (c === '(') { i = skipString(i); continue }
-    if (c === '<') {
-      if (s[i + 1] === '<') { const end = s.indexOf('>>', i + 2); i = end < 0 ? s.length : end + 2 }
-      else { const end = s.indexOf('>', i + 1); i = end < 0 ? s.length : end + 1 }
-      continue
-    }
-    if (c === '[') {
-      let depth = 0
-      while (i < s.length) {
-        if (s[i] === '(') { i = skipString(i); continue }
-        if (s[i] === '[') depth++
-        else if (s[i] === ']' && --depth === 0) { i++; break }
-        i++
+    if (c === '(') {
+      let depth = 1
+      while (depth && i < s.length) {
+        const ch = s[i++]!
+        if (ch === '\\') i++
+        else if (ch === '(') depth++
+        else if (ch === ')') depth--
       }
+      if (depth) return true
       continue
     }
-    if (/\s/.test(c) || '[]()<>/%{}'.includes(c)) { i++; continue }
-    let j = i
-    while (j < s.length && !/[\s[\]()<>{}/%]/.test(s[j]!)) j++
-    const token = s.slice(i, j)
-    i = j
-    // An inline image (BI ... ID ... EI) is drawn content; its data can
-    // contain bytes that look like operators, so stop here.
-    if (token === 'BI') return true
-    if (PAINTING.has(token)) return true
+    if (c === '<') {
+      if (s[i] === '<') { i++; continue }
+      const end = s.indexOf('>', i)
+      if (end < 0 || /[^0-9a-fA-F\0\t\n\f\r ]/.test(s.slice(i, end))) return true
+      i = end + 1
+      continue
+    }
+    if (delimiter(c) && c !== '/') continue
+    const start = i - 1
+    while (i < s.length && !delimiter(s[i]!)) i++
+    if (c === '/') continue // a name operand, not an operator
+    const token = s.slice(start, i)
+    if (!NON_PAINTING.has(token) && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(token)) return true
   }
   return false
 }
 
-function streamBytes(doc: PDFDocument, obj: PDFObject | undefined): Uint8Array | null {
-  const o = doc.context.lookup(obj)
-  if (o instanceof PDFContentStream) return o.getUnencodedContents()
-  if (o instanceof PDFRawStream) {
-    try { return decodePDFRawStream(o).decode() } catch { /* fall through */ }
-    const f = o.dict.lookup(N('Filter'))
-    const names = f instanceof PDFName ? [f.decodeText()] : f instanceof PDFArray
-      ? Array.from({ length: f.size() }, (_, k) => f.lookup(k)).flatMap(x => (x instanceof PDFName ? [x.decodeText()] : []))
-      : []
-    if (!names.length) return o.contents
-    if (names.length === 1 && (names[0] === 'FlateDecode' || names[0] === 'Fl')) {
-      try { return unzlibSync(o.contents) } catch { return null }
-    }
-    return null // a filter we cannot undo here: keep the page
-  }
-  if (o instanceof PDFStream) return null
-  return null
-}
-
-function pageContentBytes(doc: PDFDocument, page: PDFPage): Uint8Array | null {
-  const contents = page.node.lookup(PDFName.of('Contents'))
-  if (contents === undefined) return new Uint8Array()
-  if (contents instanceof PDFArray) {
-    const parts: Uint8Array[] = []
-    for (let i = 0; i < contents.size(); i++) {
-      const b = streamBytes(doc, contents.get(i))
-      if (b === null) return null
-      parts.push(b)
-    }
-    const total = parts.reduce((a, b) => a + b.length + 1, 0)
-    const all = new Uint8Array(total)
-    let at = 0
-    for (const b of parts) { all.set(b, at); at += b.length; all[at++] = 10 }
-    return all
-  }
-  return streamBytes(doc, contents)
-}
-
 export function isBlankPage(doc: PDFDocument, page: PDFPage): boolean {
-  const annots = page.node.lookupMaybe(N('Annots'), PDFArray)
-  if (annots && annots.size() > 0) return false
-  const bytes = pageContentBytes(doc, page)
+  if (page.node.has(PDFName.Annots)) {
+    const annots = doc.context.lookup(page.node.get(PDFName.Annots))
+    if (!(annots instanceof PDFArray) || annots.size() > 0) return false
+  }
+  const bytes = pageContentBytes(page)
   if (bytes === null) return false // undecodable: keep it
   return !hasVisibleContent(bytes)
 }

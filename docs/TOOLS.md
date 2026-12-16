@@ -14,6 +14,8 @@ Select or drop files, paste an image or choose **Paste text** to get suggestions
 
 Switching categories keeps your selection or draft in this tab. **[Preview](features/homePreview.md)** opens one selected image, first PDF page or text excerpt at a time. Close it to return to the list, or choose a tool for that file or a compatible selection. Choose [Inspect my files](features/inspection.md) to look for possible scans, GPS tags, large images, duplicates and mismatched file types. Ordinary file suggestions use names, types and sizes only.
 
+If a link would discard a Home draft, you can stay on the page. Back and Forward also ask before leaving work in a tool. Declining keeps the draft and download links. Opening a text file asks before replacing manual edits. A failed PDF intake or unreadable text file leaves the previous selection and results available.
+
 Choose English, Hindi or Gujarati for the [interface](features/language.md). The choice resets on reload and is independent of the recognition language. **Offline copy** (`#/offline`) lets you save the full app or choose collections and OCR languages.
 
 Use **Run** or Ctrl/Command + Enter. Choose a result’s name to download it. **Rename** changes the name used for saving, sharing and the next tool; the extension stays fixed. Press Enter to apply or Escape to cancel. If there are multiple results, all are selected at first. Check just the ones you want to put in a ZIP or pass to another tool. Save what you need before leaving.
@@ -63,13 +65,13 @@ The example settings are editable. The default is **1 KB = 1,024 bytes**. For [a
 
 | ID | Tool | Controls and result |
 | --- | --- | --- |
-| `exam-pack` | [Exam application kit](features/packet.md) | First image: photo. Second: signature. Remaining files become one optional certificate PDF in list order. Set the rules manually or paste instructions and review them. Check actual outputs, adjust missed targets and recheck without recreating unchanged files. |
+| `exam-pack` | [Exam application kit](features/packet.md) | First image: photo. Second: signature. Remaining files become one optional certificate PDF in list order (up to 300 certificate images; PDFs do not count toward that limit). Set the rules manually or paste instructions and review them. Check actual outputs, adjust missed targets and recheck without recreating unchanged files. |
 | `packet` | [Application packet](features/packet.md) | Assign up to 30 files to editable roles. Compare actual JPEG, PNG, WebP or PDF data against format, pixel, page count, visible page size (±0.5 mm) and KB rules. Check a corrected copy before saving. |
 | `form-photo` | Application photo | Frame, position and zoom the crop. **413 × 531 px**, **20–50 KB** JPEG by default. |
 | `signature` | [Signature resizer](features/signature.md) | Fit on white without stretching. Compare the original and JPEG while adjusting shadow removal (**90%**) or turn it off. **300 × 100 px**, **10–20 KB** JPEG. |
 | `passport` | Passport photo maker | Set mm dimensions, framing and copies. Save one JPEG and a 300 ppi A4 PDF sheet. |
 | `check-photo` | Photo requirements | Compare file signature, oriented dimensions and byte count with the requested JPEG, PNG or WebP rules. |
-| `photo-signature` | Photo & signature sheet | Centre-crop the first image and fit the second into a 50 × 18 mm signature box on A4. |
+| `photo-signature` | Photo & signature sheet | Centre-crop the first image and fit the second into a 50 × 18 mm signature box on A4 without applying shadow removal. |
 | `id-card` | ID card on A4 | Fit front and back without cropping in matching boxes, **85.6 × 54 mm** each. |
 | `age-cutoff` | Age eligibility | Compare completed years on a date with an inclusive range. In non-leap years a 29 February birthday advances on 1 March. |
 | `marks` | Exam marks | Enter total, correct, incorrect, marks awarded and deduction. Get score, percentage and unanswered count. |
@@ -115,7 +117,7 @@ Enter text or open a text file of at most 4 MiB. The editor reads UTF-8. For oth
 | `duplicate-files` | Find duplicate files | Group by size, then SHA-256 for matching sizes. The same checksum limit applies. |
 | `file-type` | Identify file type | Read signatures in the first KiB. A match identifies a format, not the validity of its contents. |
 | `file-info` | File metadata | Report names, sizes, UTC last-modified times and browser types. |
-| `split-file` | Split file | Choose bytes, KiB or MiB per part. Produces at most 1,000 numbered parts. |
+| `split-file` | Split file | Choose bytes, KiB or MiB per part. Produces at most 1,000 numbered parts. Long names are shortened to fit the part number within 255 UTF-8 bytes. |
 | `join-files` | Rejoin files | Concatenate bytes in list order. Check for missing or out-of-order parts before running. |
 | `compare-files` | Compare files | Compare two files a chunk at a time. Report the first differing byte or that the files are identical. |
 | `file-lock` | Encrypt or decrypt | AES-256-GCM, PBKDF2-SHA-256 with 600,000 iterations, random salt and IV. Original size limit: 64 MiB. Restore using the `.esdy` file and password. |
@@ -138,13 +140,13 @@ Generated codes are static PNGs at 512, **1,024** or 2,048 px. Each payload must
 
 ## Data, tables & finance
 
-CSV and tabular inputs are limited to 2 million characters and 200,000 cells. CSV protection is on by default: possible spreadsheet formulas, including signed numbers, get a leading apostrophe. Chart and statistics tools recognise protected numbers.
+CSV and tabular inputs are limited to 2 million characters and 200,000 cells. CSV protection is on by default: possible spreadsheet formulas, including signed numbers, get a leading apostrophe. Chart and statistics tools recognise protected numbers. They reject unsafe integers, underflow and fractions with more than 15 significant digits. Clean CSV can sort larger decimal values without rounding them first.
 
 | ID | Tool | Controls and result |
 | --- | --- | --- |
 | `clean-csv` | Clean CSV | Trim, deduplicate, filter and sort by column. Review a sample of 20 rows and 12 columns before saving. |
-| `csv-json` | CSV ↔ JSON | Convert rows to a JSON array of flat records, keeping CSV cells as strings. Reverse conversion leaves missing or null cells blank. |
-| `chart` | Chart from CSV | Choose label and value columns, title and type. Export a PNG with up to 80 bars or 1,000 line points. |
+| `csv-json` | CSV ↔ JSON | Convert rows to a JSON array of flat records, keeping CSV cells as strings. Reverse conversion preserves number spellings, rejects duplicate keys and leaves missing or null cells blank. |
+| `chart` | Chart from CSV | Choose label and value columns, title and type. Automatic looks for numbers after the label column first. Export a PNG with up to 80 bars or 1,000 line points. |
 | `stats` | Column statistics | Count numeric rows and calculate sum, mean, median, minimum and maximum. Reports skipped values. |
 | `table-csv` | Table to CSV | Paste tab-separated cells, preview the rows and export CSV. |
 | `csv-editor` | [CSV editor](features/workbenches.md) | Detect comma, tab, pipe or semicolon. Edit, move, add and remove rows or columns. 20 undo steps. Limits: 5,000 rows, 64 columns, 50,000 cells, 8,192 characters per cell, 1 million in the input and quoted grid. |
@@ -170,7 +172,7 @@ CSV and tabular inputs are limited to 2 million characters and 200,000 cells. CS
 | `split-bookmarks` | Split by bookmarks | 1 PDF | Split at **top-level** or all bookmarks, including nested ones. Needs destinations on at least two different pages. Same-page bookmarks share a part; pages before the first bookmark go in the first part. |
 | `split-size` | Split by size | 1 PDF | Split into consecutive PDFs at or below a limit (**1,024 KB**). Measures each saved part, not the ZIP. Stops if a single page is too large. Limit: 500 parts and 256 MiB of combined output. |
 | `split-spreads` | Split book scans | 1 PDF | Split **all** or selected pages at **50%** from the displayed left edge. **Left to right** or right to left; hide an optional gutter (**0 mm**). Unselected pages stay whole. Cropped content stays in the file. |
-| `extract` | Extract pages | 1 PDF | Keep pages in the order typed (`3,1` puts page 3 first), or select thumbnails in document order. Repeats are kept once. |
+| `extract` | Extract pages | 1 PDF | Keep pages in the order typed (`3,1` puts page 3 first), or select thumbnails in document order. Repeats are kept once. Long page lists may be abbreviated to `-extracted.pdf` in the download name. |
 | `delete` | Delete pages | 1 PDF | Choose pages to omit. At least one page must remain. |
 | `blank-pages` | Remove blank pages | 1 PDF | Review the proposed list before Run. Deselect any pages to keep. Only listed candidates can be removed. Run checks again, reports removals and refuses to remove every page. |
 | `duplicates` | Find duplicate pages | 1 PDF, 2–200 pages | Review pairs of exact rendered matches and possible near duplicates. **Nothing selected**. Check individual later pages or select all exact matches for removal. |
@@ -186,7 +188,7 @@ CSV and tabular inputs are limited to 2 million characters and 200,000 cells. CS
 
 | ID | Tool | Input | Controls and result |
 | --- | --- | --- | --- |
-| `images-to-pdf` | Images to PDF | 1–300 images | One page per image in list order. **Same as image**, A4 or Letter; **no margin**, small (18 pt) or normal (36 pt). Switching to fixed paper selects normal margins. Warns above 50 images. |
+| `images-to-pdf` | Images to PDF | 1–300 images | One page per image in list order. **Same as image**, A4 or Letter; **no margin**, small (18 pt) or normal (36 pt). Switching to fixed paper selects normal margins. Warns above 50 images. An addition exceeding 300 images is declined before files are read. |
 | `submission` | Submission-ready PDF | PDFs and/or images | Combine files in order. Optionally fit every page to portrait A4. Target 200 KB, **500 KB**, 1 MB (1,024 KB) or a custom limit. Check the final size and, when requested, every page size. |
 | `photo-scan` | Photo to scan | 1–300 images | **Find the document and straighten it**, set four corners per photo or use the whole photo. **Greyscale**, colour or black and white, with **automatic** or no clean-up. Save one PDF in list order at the **corrected photo size**, A4 or Letter. |
 | `pdf-to-images` | PDF to images | 1 PDF | Render **all** or selected pages as **PNG** or JPEG (quality 0.9) at 72, **150** or 300 dpi. Warns above 100 pages; limit 300 per run. |
@@ -209,9 +211,9 @@ CSV and tabular inputs are limited to 2 million characters and 200,000 cells. CS
 | `watermark` | Add watermark | Batch | One line (**DRAFT**) on **all** or selected pages. Size 12–200 (**60**), strength 15/**30**/50%, **diagonal** or horizontal, **gray**, red or blue. |
 | `image-watermark` | Image watermark | 1 PDF + image | Overlay a picture on **all** or selected pages. Nine positions (**centre**), width **40%**, margin **36 pt**, strength **30%**, **horizontal** or either diagonal. Keeps the image’s proportions. |
 | `page-numbers` | Page numbers | Batch | Number **all** or selected pages in document order. Six positions (**bottom centre**), **`1`**, `1 of N` or `Page 1`, start **1**, size **10** (6–36), margin **28 pt** (8–120). Choose digits and words. N is the last printed number. |
-| `fill-forms` | Fill PDF forms | 1 PDF | Edit existing text boxes, checkboxes, radio buttons and choice lists. Only changed fields are filled. Excludes read-only fields, passwords, push buttons and signatures. Some fonts cannot display all characters. |
-| `flatten` | Flatten forms | 1 PDF | Turn supported form appearances into fixed page content. Values should remain visible, but the fields are no longer interactive. Check unusual appearances before sharing. |
-| `metadata` | Edit metadata | 1 PDF | Change title, author, subject, keywords, creator and producer. Clear a box to remove its entry. Updates the modification date, keeps the creation date and leaves XMP untouched. |
+| `fill-forms` | Fill PDF forms | 1 PDF | Edit existing text boxes, checkboxes, radio buttons and choice lists. A choice can display a label and store a different value defined by the form. Only changed fields are filled. Excludes read-only fields, passwords, push buttons and signatures. Some fonts cannot display all characters. |
+| `flatten` | Flatten forms | 1 PDF | Turn visible, supported form appearances into fixed page content. Hidden widgets are omitted. Fields with changing visibility can stop the operation. Check unusual appearances before sharing. |
+| `metadata` | Edit metadata | 1 PDF | Change title, author, subject, keywords, creator and producer. Clear a box to remove its entry. Only edits update the modification date. Keeps the creation date and leaves XMP untouched. |
 | `compress` | Compress PDF | Batch | JPEG quality 50/**70**/85 or custom 1–100; resolution 72/**150**/300 dpi, custom 36–600 dpi or keep as is. Optional grayscale and target size in KB (**0** means no target). Compare the first file’s size and page 1 before Run. |
 
 ### Secure
@@ -253,7 +255,7 @@ Select PDFs and images together in **Submission-ready PDF** or **PDF workflows**
 ### Documents and fidelity
 
 - **Copies and print layouts.** Merge, Split, Split by bookmarks, Split by size, Split book scans, Extract, Delete, Reorder, Organise, Interleave, reader and search exports, and removal of blank or duplicate pages build a new PDF from kept pages. Form appearances can survive without fillable fields. Web links and notes can survive; supported internal links are retargeted only when their destination is copied. Script and launch actions on copied links are removed. Document-level bookmarks, accessibility tags, page labels, attachments, layers and XFA data do not carry over. Resize, N-up, Contact sheet and Booklet place page content on new sheets; annotations, fields and links on those pages may disappear. Flatten filled forms first if their appearance matters.
-- **What remains visible or recoverable.** Crop changes the PDF’s CropBox. Editor marks and watermarks add content; they do not edit existing text or remove underlying objects. Text under a mark may still be selectable. In-place edits can preserve scripts and actions; the app does not run them. Filling and flattening work on supported AcroForms, not dynamic XFA forms.
+- **What remains visible or recoverable.** Shared resources can remain when the app cannot determine which images a kept page needs. Selecting pages does not guarantee removal of all hidden data. Crop changes the PDF’s CropBox. Editor marks and watermarks add content; they do not edit existing text or remove underlying objects. Text under a mark may still be selectable. In-place edits can preserve scripts and actions; the app does not run them. Filling and flattening work on supported AcroForms, not dynamic XFA forms.
 - **Document information.** Rebuilt copies keep title, author, subject and keywords when contributing sources agree, set the producer to Estudely Tools and omit document XMP. Some viewers prefer XMP over the entries changed by Edit metadata. Where offered, “Remove the title, author and other document information” removes the Info dictionary and document XMP from PDF results, even from a fallback copy. It does not scrub page content, embedded files or the original.
 - **Signatures and passwords.** Edits invalidate existing signatures. The app asks for confirmation when it detects a filled signature on a file to be changed; Remove password gives a general warning instead. Detection is not verification. Apart from Remove password and read-only inspection, PDF tools require an unprotected file. The inspector cannot decrypt protected text, metadata, form values or attachments. Even the page count may be unavailable if the page tree is encrypted. A partial report does not mean those items are absent. Printing, copying and editing restrictions are requests to viewers. If restrictions are set without an owner password, a random one is generated and discarded.
 - **Blank pages.** Detection checks drawing commands and annotations. A scan of white paper still contains an image. Pages with images or undecodable content are kept.
@@ -272,11 +274,15 @@ Select PDFs and images together in **Submission-ready PDF** or **PDF workflows**
 
 ### Memory and offline use
 
-The app warns above 100 MiB of selected files. Memory use depends on the device, page dimensions, images and outputs. **Peak memory for the expanded toolkit is unmeasured.** Try smaller batches or page ranges if a job fails.
+The app warns above 100 MiB of selected files. Memory use depends on the device, page dimensions, images and outputs. The [Linux stress measurements](features/batchMemory.md#stress-run-2026-12-16) cover selected synthetic workloads. Try smaller batches or page ranges if a job fails.
 
 An open tool can work offline after its required files have loaded. For a cold start, choose **Make available offline** while online. [Offline copy](features/offline.md) shows the estimated total, incremental downloads, shared engines and saved collections. Choose the full app for all three OCR languages or select just the parts you need. Background removal requires separate model opt-in. **Remove offline copy** deletes the app cache. See [PRIVACY.md](PRIVACY.md).
 
 ## Browser results
+
+**Local audit build (2026-12-16).** On Linux, Playwright 1.64.1 ran the full suite against the local build with Chromium 156.0.8078.4, Firefox 157.0, WebKit 27.2 and Pixel 7 and iPhone 15 emulation. **1,684 passed, two expected skips, zero failures or flaky tests.** The skips cover a Firefox HTTP-cache control and starting a replacement worker offline in WebKit. The Add password → Remove password batch handoff that failed on the baseline build passed.
+
+**Additional cold offline PDF check.** After saving only the PDF collection in Chromium on Linux, we closed the tab, cleared the HTTP cache and stopped the local server. A new offline tab rendered both JPEG 2000 images and visible form text. Flatten → N-up kept the images and text and removed the interactive fields. The service worker supplied OpenJPEG WebAssembly. No QuickJS requests were made. The JavaScript decoder fallback and physical printing were not exercised in this check.
 
 **Production (version 5, 2026-12-16):** all 192 Playwright Chromium checks passed on `tools.esdy.cc`, including the seven application workflow improvements, privacy checks and fresh offline saves. A cold Applications tab generated a personalised PDF and checked page two. A cold Workflows tab imported a preset and rotated both pages.
 
@@ -315,7 +321,7 @@ The 157 tests covered the original tools, privacy, offline processing after warm
 
 ## Measurements
 
-**128-tool release (2026-12-16).** All 33 local stress checks passed. Each of the five Playwright projects exported eight photos and 100-page PNG sets at 150 and 300 dpi through ZIP. See [workloads and elapsed times](features/batchMemory.md#stress-run-2026-12-16). Peak memory is unmeasured for this build.
+**128 tools (2026-12-16).** All 33 stress checks passed on the local Linux audit build and separately on the version 5 macOS build. Each of the five Playwright projects exported eight photos and 100-page PNG sets at 150 and 300 dpi through ZIP. See [elapsed times and Linux memory samples](features/batchMemory.md#stress-run-2026-12-16). Peak memory was unmeasured on macOS.
 
 ### Historical Task 13 measurements
 

@@ -29,7 +29,7 @@ The encoded file limit is 16 MiB. The time limit is 120 seconds and the channel 
 | RIFF/WAVE | Inspect the first 4 KiB and skip over payloads by chunk size, reading at most 48 additional bytes per chunk, with a 128-chunk limit. Use data size, validated frame alignment and sample rate rather than the reported average byte rate. Accept a single PCM or IEEE float data chunk, including standard extensible subtypes. |
 | MP3 / raw AAC | Count MPEG Layer III or ADTS frames, skipping an initial ID3 tag. The 16,384-frame scan limit includes variable-bitrate streams. |
 | FLAC / Ogg | Read FLAC STREAMINFO, or the channel count and final granule of one Vorbis or Opus stream. Account for Opus pre-skip. Bound Ogg inspection to 16,384 pages and 65,536 segments. |
-| M4A / audio WebM | Check one self-contained MP4 audio track or one WebM audio track, with a 512-box/element inspection budget. Read track timing and channel information without decoding packets. |
+| M4A / audio WebM | Check one self-contained MP4 audio track or one WebM audio track, with a 512-box/element inspection budget. Both `.weba` and `.webm` reach this check even when the picker reports a generic type. Video tracks are refused. Read track timing and channel information without decoding packets. |
 
 Compressed input inspection reuses the size-limited buffer passed to Web Audio. All timing and channel checks read file bytes directly. WebKit can turn even a `Blob` assigned to `srcObject` into a media URL that violates the page CSP, so the tool never opens a media element. Unrecognised, malformed, unsupported multi-track or unmeasurable recordings can be refused even if another player can open them.
 

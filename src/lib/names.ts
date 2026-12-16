@@ -20,9 +20,43 @@ export function safeBase(name: string): string {
   return cleaned || 'document'
 }
 
-export function outName(inputName: string, suffix: string, ext: string): string {
-  const tail = `${suffix ? `-${suffix}` : ''}.${ext}`
-  return safeBase(inputName).slice(0, 120 - tail.length) + tail
+const maxNameBytes = 255
+const utf8 = new TextEncoder()
+
+// Reserve the whole ending first. encodeInto stops at a character boundary;
+// the separate display-length cap must not bisect a surrogate pair either.
+function withEnding(stem: string, ending: string, bytes: number, length = bytes): string {
+  if (ending.length >= length) return ''
+  const room = bytes - utf8.encode(ending).length
+  if (room <= 0) return ''
+  const { read } = utf8.encodeInto(stem, new Uint8Array(room))
+  const base = stem.slice(0, Math.min(read, length - ending.length)).replace(/[\uD800-\uDBFF]$/, '')
+  return base && base + ending
+}
+
+export function outName(inputName: string, suffix: string, ext: string, fallback = 'result'): string {
+  const stem = safeBase(inputName)
+  const build = (ending: string) => withEnding(stem, ending, maxNameBytes, 120)
+  return build(`${suffix ? `-${suffix}` : ''}.${ext}`) || build(`-${fallback}.${ext}`) || build('')
+}
+
+// Keep the final extension when it fits, even after adding a collision number.
+function fitName(name: string, counter = '', bytes = maxNameBytes): string {
+  const dot = name.lastIndexOf('.')
+  if (dot > 0) {
+    const result = withEnding(name.slice(0, dot), counter + name.slice(dot), bytes)
+    if (result) return result
+  }
+  return withEnding(name, counter, bytes) || `file${counter}`
+}
+
+export function splitBase(name: string, digits: number): string {
+  const bytes = maxNameBytes - '.part'.length - digits
+  const base = fitName(leafName(name), '', bytes)
+  // Join applies leafName after removing the part number. Clipping can expose
+  // trailing spaces/dots or a reserved name that needs an extra underscore.
+  const cleaned = leafName(base)
+  return cleaned.length > base.length ? fitName(cleaned, '', bytes) : cleaned
 }
 
 export const nameKey = (name: string) => name.normalize().toLowerCase()
@@ -30,7 +64,8 @@ export const nameKey = (name: string) => name.normalize().toLowerCase()
 export function uniqueNames(names: string[]): string[] {
   const used = new Set<string>()
   const counts = new Map<string, number>()
-  return names.map(n => {
+  return names.map(name => {
+    const n = fitName(name)
     const key = nameKey(n)
     let out = n
     let c = counts.get(key) ?? 0
@@ -38,8 +73,7 @@ export function uniqueNames(names: string[]): string[] {
     // cannot collide with a generated 'a-2.pdf'.
     while (used.has(nameKey(out))) {
       c++
-      const dot = n.lastIndexOf('.')
-      out = dot > 0 ? `${n.slice(0, dot)}-${c + 1}${n.slice(dot)}` : `${n}-${c + 1}`
+      out = fitName(n, `-${c + 1}`)
     }
     counts.set(key, c)
     used.add(nameKey(out))

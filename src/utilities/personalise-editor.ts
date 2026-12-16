@@ -17,14 +17,27 @@ export function fieldEditor(edit: (mapping: boolean) => void, selected: () => vo
   const el = h('div', { class: 'personalise-stack' },
     h('h2', { 'data-i18n': true }, 'Text fields'), tabs, mapping, row(x, y), row(width, size), align.el,
     h('div', { class: 'personalise-bar' }, add, remove))
-  let fields: Field[] = [], active = 0, headers: string[] = []
+  type Placed = Field & { pageWidth: number }
+  let fields: Placed[] = [], active = 0, headers: string[] = []
   let page: Size, column: ReturnType<typeof radioField<string>> | undefined
-  const current = () => fields[active]
+  const placed = (field: Field): Placed => ({ ...field, pageWidth: page.width })
+  // Scale from the last explicit placement. An intermediate print width
+  // (e.g. 21 while typing 210) can round or clamp the preview, not the source.
+  function onPage({ pageWidth, ...f }: Placed) {
+    if (page.width === pageWidth) return f
+    const scale = page.width / pageWidth
+    return moveField(page, { ...f, width: Math.max(1, Math.round(f.width * scale * 10) / 10) },
+      f.x * scale, f.y * scale)
+  }
+  const current = () => {
+    const field = fields[active]
+    return field && onPage(field)
+  }
   const valid = () => el.querySelector<HTMLInputElement>('input:invalid')?.reportValidity() ?? true
 
   function show(index: number) {
     active = index
-    const f = fields[index]!
+    const f = current()!
     column!.set(String(f.column))
     x.input.value = String(f.x); y.input.value = String(f.y)
     width.input.value = String(f.width); size.input.value = String(f.size)
@@ -48,7 +61,7 @@ export function fieldEditor(edit: (mapping: boolean) => void, selected: () => vo
   add.addEventListener('click', () => {
     if (!valid()) return
     const free = headers.findIndex((_, i) => !fields.some(f => f.column === i))
-    fields.push(newField(page, Math.max(0, free), fields.length))
+    fields.push(placed(newField(page, Math.max(0, free), fields.length)))
     rebuild(fields.length - 1)
     edit(true)
     tabs.querySelectorAll('button')[active]?.focus()
@@ -59,14 +72,17 @@ export function fieldEditor(edit: (mapping: boolean) => void, selected: () => vo
     edit(true)
     tabs.querySelectorAll('button')[active]?.focus()
   })
-  el.addEventListener('input', () => {
-    const mapped = Number(column!.get()), changed = mapped !== current()!.column
-    fields[active] = { column: mapped, x: x.get(), y: y.get(), width: width.get(), size: size.get(), align: align.get() }
+  el.addEventListener('input', event => {
+    const field = fields[active]!
+    const mapped = Number(column!.get()), changed = mapped !== field.column
+    const geometry = event.target === x.input || event.target === y.input || event.target === width.input
+      ? { x: x.get(), y: y.get(), width: width.get(), pageWidth: page.width } : {}
+    fields[active] = { ...field, ...geometry, column: mapped, size: size.get(), align: align.get() }
     if (changed) tabs.children[active]!.querySelector('bdi')!.textContent = headers[mapped]!
     edit(changed)
   })
   return {
-    el, current, fields: () => fields,
+    el, current, fields: () => fields.map(onPage),
     clear() {
       tabs.replaceChildren(); mapping.replaceChildren()
       fields = []; headers = []; column = undefined
@@ -77,15 +93,10 @@ export function fieldEditor(edit: (mapping: boolean) => void, selected: () => vo
       column = radioField<string>('CSV column', names.map((name, i) => [String(i), name]), '0')
       for (const label of column.el.querySelectorAll('span')) label.translate = false
       mapping.replaceChildren(column.el)
-      fields = [newField(page, 0, 0)]
+      fields = [placed(newField(page, 0, 0))]
       rebuild(0)
     },
     resize(sheet: Size) {
-      // Keep placement proportional as the image print size changes. Font
-      // sizes are explicit point settings; recheck overflow at the new size.
-      const scale = sheet.width / page.width
-      fields = fields.map(f => moveField(sheet, { ...f, width: Math.max(1, Math.round(f.width * scale * 10) / 10) },
-        f.x * scale, f.y * scale))
       page = sheet
       show(active)
     },
@@ -94,7 +105,7 @@ export function fieldEditor(edit: (mapping: boolean) => void, selected: () => vo
       if (!f || el.closest('[inert]') || el.querySelector('input:invalid')) return
       const moved = moveField(page, f, left, top)
       if (moved.x === f.x && moved.y === f.y) return
-      fields[active] = moved
+      fields[active] = placed(moved)
       x.input.value = String(moved.x); y.input.value = String(moved.y)
       edit(false)
     },

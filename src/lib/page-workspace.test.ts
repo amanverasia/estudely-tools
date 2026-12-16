@@ -1,11 +1,13 @@
+import { Canvas } from '@napi-rs/canvas'
 import { describe, expect, it } from 'vitest'
-import { type PDFDict, PDFDocument, PDFName, PDFNumber, PDFString, StandardFonts, degrees, rgb } from 'pdf-lib'
+import { type PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFString, StandardFonts, degrees, rgb } from 'pdf-lib'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import {
   bookmarkGroups, bookletPdf, bookletSheets, cropPages, findBlankPages, hasVisibleContent, interleavePdf, interleaveOrder,
   nUpPdf, nUpSheets, organisePages, readBookmarks, removeBlankPages, resizePages, splitByBookmarks,
   type OrganiseItem,
 } from './page-workspace'
+import { pageObjectRefs } from './pdf-safety'
 import { makePdf, pageRotations, pageTexts } from '../test/fixtures'
 
 const N = (s: string) => PDFName.of(s)
@@ -32,17 +34,18 @@ async function cropSizes(bytes: Uint8Array) {
   const doc = await PDFDocument.load(bytes)
   return doc.getPages().map(p => { const b = p.getCropBox(); return [Math.round(b.width), Math.round(b.height)] })
 }
-async function firstTransforms(bytes: Uint8Array): Promise<number[][]> {
+interface Label { text: string; transform: number[] }
+async function placements(bytes: Uint8Array): Promise<Label[][]> {
   const task = getDocument({ data: bytes.slice(), useSystemFonts: false })
-  const pdf = await task.promise
-  const out: number[][] = []
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const tc = await (await pdf.getPage(i)).getTextContent()
-    const first = tc.items.find(it => 'str' in it && it.str.trim())
-    out.push(first && 'transform' in first ? (first.transform as number[]) : [])
-  }
-  await task.destroy()
-  return out
+  try {
+    const pdf = await task.promise
+    const out: Label[][] = []
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const tc = await (await pdf.getPage(i)).getTextContent()
+      out.push(tc.items.flatMap(it => 'str' in it && it.str.trim() ? [{ text: it.str.trim(), transform: it.transform as number[] }] : []))
+    }
+    return out
+  } finally { await task.destroy() }
 }
 
 // Pages: 1 Alpha, 2 Beta, 3 Gamma (with a nested bookmark), 4 Delta, 5 blank, 6 Epsilon.
@@ -167,11 +170,11 @@ describe('resizePages', () => {
   it('keeps a rotated page reading downwards after resizing', async () => {
     const src = await makeTextPdf(['Sideways'], { size: [300, 600], rotations: [90] })
     const out = await resizePages(src, { width: 600, height: 600 })
-    const [t] = await firstTransforms(out)
-    expect(t!.length).toBe(6)
+    const t = (await placements(out))[0]![0]!.transform
+    expect(t.length).toBe(6)
     // Text direction (a, b): a sideways page's text runs down the sheet.
-    expect(Math.abs(t![0]!)).toBeLessThan(Math.abs(t![1]!))
-    expect(t![1]!).toBeLessThan(0)
+    expect(Math.abs(t[0]!)).toBeLessThan(Math.abs(t[1]!))
+    expect(t[1]!).toBeLessThan(0)
   })
 
   it('refuses a zero size', async () => {
@@ -214,14 +217,101 @@ describe('bookletPdf', () => {
     expect(texts[1]).toContain('P2'); expect(texts[1]).toContain('P3')
   })
 
-  it('turns each landscape back 180° only for long-edge flipping', async () => {
-    const src = await makeTextPdf(['P1', 'P2', 'P3', 'P4'])
-    const out = await bookletPdf(src, { width: 842, height: 595, flip: 'long' })
-    const transforms = await firstTransforms(out)
-    const [, backFirst] = transforms as unknown as [number[], number[]]
-    expect(backFirst[0]!).toBeLessThan(0)
-    const standard = await bookletPdf(src, { width: 842, height: 595, flip: 'short' })
-    expect((await firstTransforms(standard))[1]![0]!).toBeGreaterThan(0)
+  it.each([
+    { count: 4, order: [['P4', 'P1'], ['P2', 'P3']] },
+    { count: 5, order: [['', 'P1'], ['P2', ''], ['', 'P3'], ['P4', 'P5']] },
+  ])('turns the entire back of a $count-page long-edge booklet, including padded slots', async ({ count, order }) => {
+    const src = await makeTextPdf(Array.from({ length: count }, (_, i) => `P${i + 1}`))
+    const paper = { width: 842, height: 595 }
+    const short = await placements(await bookletPdf(src, { ...paper, flip: 'short' }))
+    const long = await placements(await bookletPdf(src, { ...paper, flip: 'long' }))
+    const halves = (labels: Label[]) => [
+      labels.find(it => it.transform[4]! < paper.width / 2)?.text ?? '',
+      labels.find(it => it.transform[4]! >= paper.width / 2)?.text ?? '',
+    ]
+    expect(short.map(halves)).toEqual(order)
+    expect(long.map(halves)).toEqual(order.map((slots, i) => i % 2 ? slots.slice().reverse() : slots))
+    for (const [i, side] of short.entries()) {
+      expect(long[i]).toHaveLength(side.length)
+      for (const { text, transform: t } of side) {
+        const turned = long[i]!.find(it => it.text === text)!.transform
+        expect(t[0]).toBeGreaterThan(0)
+        expect(turned[0]).toBeCloseTo(i % 2 ? -t[0]! : t[0]!)
+        expect(turned[3]).toBeCloseTo(i % 2 ? -t[3]! : t[3]!)
+        expect(turned[4]).toBeCloseTo(i % 2 ? paper.width - t[4]! : t[4]!)
+        expect(turned[5]).toBeCloseTo(i % 2 ? paper.height - t[5]! : t[5]!)
+      }
+    }
+  })
+})
+
+async function sharedBackground(count: number) {
+  const doc = await PDFDocument.create()
+  const canvas = new Canvas(500, 500)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#cceeff'
+  ctx.fillRect(0, 0, 500, 500)
+  const background = await doc.embedJpg(Uint8Array.from(canvas.encodeSync('jpeg')))
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  for (let i = 0; i < count; i++) {
+    const page = doc.addPage([160, 240])
+    page.setCropBox(20, 20, 100, 200)
+    page.setRotation(degrees((i % 4) * 90))
+    page.drawImage(background, { x: 0, y: 0, width: 160, height: 240 })
+    page.drawText(`L${i + 1}`, { x: 45, y: 170, size: 10, font })
+  }
+  // A kept page can point to a resized page. It must not keep a second copy alive.
+  const link = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 30, 40, 60], Dest: [doc.getPage(1).ref, 'Fit'] }))
+  doc.getPage(0).node.addAnnot(link)
+  return doc.save()
+}
+
+function images(doc: PDFDocument) {
+  return doc.context.enumerateIndirectObjects().filter(([, obj]) =>
+    obj instanceof PDFRawStream && obj.dict.lookup(N('Subtype')) === N('Image'))
+}
+
+describe('layout resources', () => {
+  it('shares one JPEG across 20 distinct cropped, rotated pages without moving their labels', async () => {
+    const src = await sharedBackground(20)
+    const one = { width: 200, height: 200 }
+    const two = { width: 400, height: 200, margin: 0, gap: 0 }
+    const layouts = [
+      { bytes: await resizePages(src, one), order: Array.from({ length: 20 }, (_, i) => [i + 1]) },
+      { bytes: await nUpPdf(src, { ...two, cols: 2, rows: 1 }), order: Array.from({ length: 10 }, (_, i) => [2 * i + 1, 2 * i + 2]) },
+      { bytes: await bookletPdf(src, two), order: [[20, 1], [2, 19], [18, 3], [4, 17], [16, 5], [6, 15], [14, 7], [8, 13], [12, 9], [10, 11]] },
+    ]
+    // Expected text direction and baseline in a 200pt square. The crop-relative
+    // anchor (25, 150) is centred with 50pt of padding on one axis.
+    const transforms = [[10, 0, 75, 150], [0, -10, 150, 125], [-10, 0, 125, 50], [0, 10, 50, 75]] as const
+    for (const { bytes, order } of layouts) {
+      const doc = await PDFDocument.load(bytes)
+      expect(images(doc)).toHaveLength(1)
+      expect(pageObjectRefs(doc).size).toBe(order.length)
+      const sheets = await placements(bytes)
+      expect(sheets).toHaveLength(order.length)
+      for (const [i, numbers] of order.entries()) {
+        expect(doc.getPage(i).getSize()).toEqual({ width: 200 * numbers.length, height: 200 })
+        expect(sheets[i]).toHaveLength(numbers.length)
+        for (const [slot, number] of numbers.entries()) {
+          const label = sheets[i]!.find(it => it.text === `L${number}`)!
+          const [a, b, x, y] = transforms[(number - 1) % 4]!
+          expect(label.transform[0]).toBeCloseTo(a)
+          expect(label.transform[1]).toBeCloseTo(b)
+          expect(label.transform[4]).toBeCloseTo(200 * slot + x)
+          expect(label.transform[5]).toBeCloseTo(y)
+        }
+      }
+    }
+  })
+
+  it('shares the image with unselected pages in a partial resize', async () => {
+    const bytes = await resizePages(await sharedBackground(4), { width: 200, height: 200, indices: [1, 3] })
+    const doc = await PDFDocument.load(bytes)
+    expect(images(doc)).toHaveLength(1)
+    expect(pageObjectRefs(doc).size).toBe(4)
+    expect(await sizes(bytes)).toEqual([[160, 240], [200, 200], [160, 240], [200, 200]])
+    expect(await pageTexts(bytes)).toEqual(['L1', 'L2', 'L3', 'L4'])
   })
 })
 
@@ -286,9 +376,13 @@ describe('splitByBookmarks', () => {
 describe('removeBlankPages', () => {
   it('reads content-stream operators, not text inside strings', () => {
     const enc = (s: string) => new TextEncoder().encode(s)
+    for (const sep of ['\0', '\t', '\n', '\f', '\r', ' ']) expect(hasVisibleContent(enc(`0 0 100 100 re${sep}f${sep}Q`))).toBe(true)
     expect(hasVisibleContent(enc('% comment\r(x) Tj'))).toBe(true)
     expect(hasVisibleContent(enc('q Q'))).toBe(false)
     expect(hasVisibleContent(enc('(Tj Do)'))).toBe(false)
+    expect(hasVisibleContent(enc('/Do 12 Tf 0.1 0.3 0 rg 0 0 10 10 re W n'))).toBe(false)
+    expect(hasVisibleContent(enc('q unknownOperator Q'))).toBe(true)
+    expect(hasVisibleContent(enc('[% [\n(text)] TJ'))).toBe(true)
     expect(hasVisibleContent(enc('[(Tj)] TJ'))).toBe(true)
     expect(hasVisibleContent(enc('BT /F1 12 Tf (x) Tj ET'))).toBe(true)
     expect(hasVisibleContent(enc('0 0 m 10 10 l S'))).toBe(true)

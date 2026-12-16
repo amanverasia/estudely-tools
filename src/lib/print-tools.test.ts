@@ -4,6 +4,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { describe, expect, it } from 'vitest'
 import { LEAK_MARKER, makePdf, pageTexts } from '../test/fixtures'
 import { ValidationError } from './errors'
+import { bookletPdf, findBlankPages, nUpPdf, removeBlankPages, resizePages } from './page-workspace'
 import { pageObjectRefs } from './pdf-safety'
 import { contactSheet, splitBySize, splitSpreads } from './print-tools'
 
@@ -127,6 +128,99 @@ describe('splitSpreads', () => {
 })
 
 const sheet = { cols: 2, rows: 2, paper: 'letter', orientation: 'portrait' } as const
+
+type Encoding = 'Flate' | 'NUL' | 'PNG Sub' | 'TIFF' | 'split PNG Sub'
+
+function addRectangle(doc: PDFDocument, encoding: Encoding) {
+  const page = doc.addPage([100, 100])
+  const ctx = doc.context
+  const split = encoding === 'split PNG Sub'
+  const operators = new TextEncoder().encode(split ? 'e f\n' : encoding === 'NUL' ? '0 0 100 100 re\0f\n' : '0 0 100 100 re f\n')
+  if (encoding === 'Flate' || encoding === 'NUL') {
+    page.node.set(PDFName.Contents, ctx.register(ctx.flateStream(operators)))
+    return
+  }
+  const tiff = encoding === 'TIFF'
+  const params = ctx.obj({ Predictor: tiff ? 2 : 15, Columns: operators.length, Colors: 1, BitsPerComponent: 8 })
+  const differences = operators.map((v, i) => v - (operators[i - 1] ?? 0))
+  const stream = ctx.flateStream(tiff ? differences : Uint8Array.of(1, ...differences), { DecodeParms: params })
+  if (split) {
+    // Split an operator itself between two streams; exercise indirect parameters as well.
+    stream.dict.set(PDFName.of('Filter'), ctx.obj(['FlateDecode']))
+    stream.dict.set(PDFName.of('DecodeParms'), ctx.obj([ctx.register(params)]))
+    page.node.set(PDFName.Contents, ctx.obj([ctx.register(ctx.stream('0 0 100 100 r')), ctx.register(stream)]))
+  } else page.node.set(PDFName.Contents, ctx.register(stream))
+}
+
+const landscape = { width: 400, height: 200, margin: 0, gap: 0 }
+const layouts = [
+  { name: 'Resize', run: (src: Uint8Array) => resizePages(src, { width: 200, height: 150 }), inside: [100, 75], outside: [10, 75] },
+  { name: 'N-up', run: (src: Uint8Array) => nUpPdf(src, { ...landscape, cols: 2, rows: 1 }), inside: [100, 100], outside: [300, 100] },
+  { name: 'Booklet', run: (src: Uint8Array) => bookletPdf(src, landscape), inside: [300, 100], outside: [100, 100] },
+  { name: 'Contact sheet', run: (src: Uint8Array) => contactSheet(src, sheet), inside: [160, 180], outside: [450, 180] },
+] as const
+
+describe('encoded page drawings', () => {
+  const encodings: Encoding[] = ['Flate', 'NUL', 'PNG Sub', 'TIFF', 'split PNG Sub']
+  it.each(encodings)('protects a painted %s page in both blank-page checks', async encoding => {
+    const doc = await PDFDocument.create()
+    addRectangle(doc, encoding)
+    doc.addPage([100, 100]).node.set(PDFName.Contents, doc.context.register(doc.context.flateStream('q Q\n')))
+    const src = await doc.save()
+    expect((await rendered(src, 0)).pixel(50, 50)).toEqual([0, 0, 0])
+    expect(await findBlankPages(src)).toEqual([1])
+    const explicit = await removeBlankPages(src, { indices: [0] })
+    expect(explicit.removed).toEqual([])
+    expect(explicit.bytes).toEqual(src)
+    const { bytes, removed, kept } = await removeBlankPages(src)
+    expect({ removed, kept }).toEqual({ removed: [2], kept: 1 })
+    expect((await rendered(bytes, 0)).pixel(50, 50)).toEqual([0, 0, 0])
+  })
+
+  it.each(encodings)('renders %s inside the intended cell, away from borders and captions', async encoding => {
+    const doc = await PDFDocument.create()
+    addRectangle(doc, encoding)
+    const src = await doc.save()
+    for (const { name, run, inside, outside } of layouts) {
+      const page = await rendered(await run(src), 0)
+      expect(page.pixel(inside[0], inside[1]), name).toEqual([0, 0, 0])
+      expect(page.pixel(outside[0], outside[1]), name).toEqual([255, 255, 255])
+    }
+  })
+
+  it('can still identify a truly blank predicted stream', async () => {
+    const doc = await PDFDocument.create()
+    addRectangle(doc, 'PNG Sub')
+    // Two PNG Up rows encoding "q\nQ\n".
+    const stream = doc.context.flateStream(Uint8Array.of(2, 113, 10, 2, 224, 0), { DecodeParms: { Predictor: 12, Columns: 2 } })
+    doc.addPage().node.set(PDFName.Contents, doc.context.register(stream))
+    expect(await findBlankPages(await doc.save())).toEqual([1])
+  })
+
+  it.each([false, true])('keeps undecodable pages and refuses a partial layout (multiple streams: %s)', async multiple => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const badChecksum = ctx.flateStream('q Q\n')
+    badChecksum.contents[badChecksum.contents.length - 1] = 0
+    const invalid = [
+      ctx.flateStream(Uint8Array.of(0, 113, 32, 81, 10, 1), { DecodeParms: { Predictor: 15, Columns: 4 } }),
+      ctx.flateStream('q Q\n', { DecodeParms: { Predictor: 9 } }),
+      ctx.stream('q Q\n', { Filter: 'Unsupported' }),
+      badChecksum,
+    ]
+    for (const stream of invalid) {
+      const page = doc.addPage()
+      const ref = ctx.register(stream)
+      page.node.set(PDFName.Contents, multiple ? ctx.obj([ctx.register(ctx.stream('q\n')), ref]) : ref)
+    }
+    doc.addPage()
+    const src = await doc.save()
+    expect(await findBlankPages(src)).toEqual([invalid.length])
+    expect((await removeBlankPages(src)).removed).toEqual([invalid.length + 1])
+    for (const { run } of layouts) await expect(run(src)).rejects.toThrow(/could not be decoded completely/)
+  })
+})
+
 describe('contactSheet', () => {
   it('fits cropped pages into a grid as displayed, with captions identifying the original pages', async () => {
     const bytes = await contactSheet(await fourCorners(), sheet)

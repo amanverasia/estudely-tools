@@ -5,6 +5,7 @@ import { setDirtyProbe } from '../lib/dirty'
 import { clearPending, offerSelection, setPending, takeIntake } from '../lib/handoff'
 import { MAX_IMAGES } from '../lib/image-names'
 import { filesOfKind, suggestTools, type Suggestion } from '../lib/suggest'
+import type { Route } from '../router'
 import { TOOLS, toolMeta } from '../tools/registry'
 import { accepts, categories, type Category, type Item, itemById, utilities } from '../tools/catalog'
 import { toolList } from '../ui/tool-list'
@@ -44,7 +45,7 @@ function fileRow(file: File, index: number, count: number, preview: HTMLButtonEl
 }
 
 // Only explicit inspection and preview actions read selected files here.
-export function homeView(root: HTMLElement, category?: Category): () => void {
+export function homeView(root: HTMLElement, category?: Category): (next?: Route) => void {
   let files: File[] = []
   let all: File[] = []
   let kind: Suggestion['kind'] = 'none'
@@ -309,14 +310,18 @@ export function homeView(root: HTMLElement, category?: Category): () => void {
   window.addEventListener('pagehide', preview.close)
   const workspaceHandoff = () => { handedOff = true }
   const releaseSelection = offerSelection(() => { handedOff = true; return all })
-  setDirtyProbe(replaceIntake => replaceIntake && (all.length > 0 || !!paste.value))
+  setDirtyProbe((replaceIntake, destination) => {
+    if (replaceIntake) return all.length > 0 || !!paste.value
+    if (!paste.value || destination?.name === 'home' || destination?.name === 'category') return false
+    return destination?.name !== 'utility' || !accepts(destination.meta, all)
+  })
   window.addEventListener('tools-clear-workspace', clearSelection)
   window.addEventListener('tools-workspace-handoff', workspaceHandoff)
   const incoming = takeIntake()
   if (incoming.draft) { paste.value = incoming.draft; showText(true) }
   if (incoming.files.length) choose(incoming.files, !!incoming.draft)
 
-  return function dispose() {
+  return function dispose(next) {
     releaseSelection()
     setDirtyProbe(null)
     preview.close()
@@ -331,7 +336,8 @@ export function homeView(root: HTMLElement, category?: Category): () => void {
     window.removeEventListener('pagehide', preview.close)
     window.removeEventListener('tools-clear-workspace', clearSelection)
     window.removeEventListener('tools-workspace-handoff', workspaceHandoff)
-    if (!handedOff) clearPending()
+    if (paste.value && (next?.name === 'home' || next?.name === 'category')) setPending(all, paste.value)
+    else if (!handedOff) clearPending()
     files = []; all = []; paste.value = ''
     root.replaceChildren()
   }

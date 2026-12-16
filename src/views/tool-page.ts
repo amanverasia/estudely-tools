@@ -9,6 +9,7 @@ import { formatBytes } from '../lib/bytes'
 import { offerSelection, takeIntake } from '../lib/handoff'
 import { safetyNotices } from '../lib/safety-notices'
 import { isPdf } from '../lib/file-kind'
+import { MAX_IMAGES } from '../lib/image-names'
 import { uniqueNames } from '../lib/names'
 import { filesOfKind } from '../lib/suggest'
 import { loadTool } from '../tools/registry'
@@ -85,6 +86,7 @@ export function toolPage(root: HTMLElement, meta: ToolMeta): () => void {
     discardResults()
     onFilesChanged()
     status.idle(selectionSummary())
+    if (!task.inputs.length) drop.input.focus()
   } })
   const drop = dropzone({
     accept: meta.accept, multiple: meta.multiple || meta.batch, onFiles: files => void addFiles(files), status,
@@ -132,6 +134,7 @@ export function toolPage(root: HTMLElement, meta: ToolMeta): () => void {
     clearBtn.disabled = running
     // Inputs cannot change under a run (it would produce output for the wrong file).
     const locked = running || reading > 0
+    retryBtn.disabled = locked
     drop.setDisabled(locked, running ? undefined : 'Still reading the file…'); list.setLocked(locked)
     camera.disabled = locked
     // Options are read once at Run; editing them mid-run would make the screen disagree with the output.
@@ -184,54 +187,62 @@ export function toolPage(root: HTMLElement, meta: ToolMeta): () => void {
 
   async function addFiles(files: File[]) {
     if (running || reading || disposed) return
-    discardResults()
-    if (status.state() === 'done' || status.state() === 'error') status.idle() // the old outcome no longer describes the page
+    if (meta.accept !== 'pdf') {
+      const images = meta.accept === 'image' ? task.inputs.length + files.length
+        : task.inputs.filter(f => !isPdf(f)).length + files.filter(f => !isPdf(f)).length
+      if (images > MAX_IMAGES) {
+        syncControls() // release the picker after a Home handoff
+        status.error(`Choose up to ${MAX_IMAGES} images per run. No files were added.`)
+        return
+      }
+    }
     const gen = task.generation
-    const previous = task.inputs.slice()
+    const single = !meta.multiple && !meta.batch
+    const replacing = single && (task.inputs.length > 0 || files.length > 1)
+    if (single) files = files.slice(-1)
     const { signal } = intakeAc
     reading++; syncControls()
     // The sizes are known before any bytes are read, so a very large selection is flagged first.
     const selected = files.reduce((n, f) => n + f.size, 0) + task.inputs.reduce((n, f) => n + f.size, 0)
     try {
-      let changed = false
-      try {
-        await ingest(files, gen, signal, selected)
-        changed = !signal.aborted
-      } catch (err) {
-        if (!disposed && gen === task.generation && !signal.aborted) status.error(userMessage(err))
+      const { accepted, failures } = await ingest(files, signal, selected)
+      if (disposed || gen !== task.generation || signal.aborted) return
+      // Only a successful intake owns the form and its download URLs.
+      if (accepted.length) {
+        discardResults()
+        task.inputs = single ? accepted : task.inputs.concat(accepted)
+        list.render()
+        onFilesChanged()
       }
-      if (disposed || gen !== task.generation) return
-      if (signal.aborted) {
-        task.inputs = previous
-        status.idle(previous.length ? `Reading cancelled. ${selectionSummary()}` : 'Reading cancelled.')
-      }
-      // Startup can finish during intake. If this selection failed or was
-      // cancelled, initialise any earlier files but keep an existing form.
-      if (changed || (!form && (previous.length || sizeRequest))) onFilesChanged()
+      if (failures.length) {
+        const more = failures.length > 1 ? ` ${failures.length} files were not added.` : ''
+        status.error(`${failures[0]}${more}${task.inputs.length ? ' The other files were kept.' : ''}`)
+      } else status.idle(replacing ? 'Using the newest file; the previous one was replaced.' : selectionSummary())
     } catch (err) {
-      status.error(userMessage(err))
+      if (!disposed && gen === task.generation && !signal.aborted) status.error(userMessage(err))
     } finally {
       reading--
-      if (!disposed) { syncControls(); if (!running && reading === 0 && status.state() === 'busy') status.idle() } // the size warning above ends with the read
+      if (!disposed) {
+        if (gen === task.generation) {
+          if (signal.aborted) status.idle(task.inputs.length ? `Reading cancelled. ${selectionSummary()}` : 'Reading cancelled.')
+          // Startup may have finished while the selection was being checked.
+          if (!form && sizeRequest) onFilesChanged()
+        }
+        syncControls()
+      }
     }
   }
 
-  // A Clear (or dispose) during any await below bumps the generation: the batch
-  // is then abandoned without touching the UI or status.
-  async function ingest(files: File[], gen: number, signal: AbortSignal, selected: number) {
-    let added = await task.addFiles(files, signal, i => {
+  // Keep candidates separate from the live selection until all checks finish.
+  // Clear, Cancel and dispose abort the read and drop the entire staged batch.
+  async function ingest(files: File[], signal: AbortSignal, selected: number) {
+    const staged = new Task()
+    const added = await staged.addFiles(files, signal, i => {
       const warning = selected > LARGE_FILE_WARN_BYTES ? ` ${formatBytes(selected)} in total. This can be slow or fail on a device with little memory.` : ''
       status.busy(`Reading file ${i + 1} of ${files.length}…${warning}`, i, files.length * 2)
     })
-    if (disposed || gen !== task.generation || signal.aborted) return
+    signal.throwIfAborted()
     added.forEach((file, i) => handles.set(file, files[i]!))
-    let lead = ''
-    if (!meta.multiple && !meta.batch && task.inputs.length > 1) {
-      added = added.slice(-1)
-      const keep = added[0]!
-      task.inputs.filter(f => f !== keep).forEach(f => task.remove(f.id))
-      lead = 'Using the newest file; the previous one was replaced.'
-    }
     const failures: string[] = []
     const wantSafety = policy.modifies
     for (const [i, f] of added.entries()) {
@@ -252,17 +263,12 @@ export function toolPage(root: HTMLElement, meta: ToolMeta): () => void {
         }
         if (f.pageCount === 0) failure = 'That PDF has no pages, so it was not added.'
       } catch (err) {
-        if (disposed || gen !== task.generation || signal.aborted) return
         failure = userMessage(err)
       }
-      if (disposed || gen !== task.generation || signal.aborted) return
-      if (failure) { task.remove(f.id); failures.push(failure) }
+      signal.throwIfAborted()
+      if (failure) { staged.remove(f.id); failures.push(failure) }
     }
-    // Say where things stand now, so an old "Done" or "Cleared" never sits under a new selection.
-    if (failures.length) {
-      const more = failures.length > 1 ? ` ${failures.length} files were not added.` : ''
-      status.error(`${failures[0]}${more}${task.inputs.length ? ' The other files were kept.' : ''}`)
-    } else status.idle(lead || selectionSummary())
+    return { accepted: staged.inputs, failures }
   }
 
   // The first selected page as it will appear in the saved PDF.
@@ -558,7 +564,12 @@ export function toolPage(root: HTMLElement, meta: ToolMeta): () => void {
       retryBtn.hidden = false
     })
   }
-  retryBtn.addEventListener('click', boot)
+  retryBtn.addEventListener('click', () => {
+    // A failed worker import can stay rejected for that worker's lifetime.
+    // Retry with a fresh module map, keeping the pending handoff intact.
+    ops.dispose()
+    boot()
+  })
   boot()
 
   // Work that leaving would discard; main.ts asks before following an in-app link.

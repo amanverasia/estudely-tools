@@ -1,11 +1,56 @@
-import { test, expect } from '@playwright/test'
-import { LEAK_PASSWORD, choose, fx, openTool, pageImageCounts, pdfDoc, pngSize, readPdfTexts, readZip, runAndDownload, selectFiles } from './helpers'
+import { test, expect, type Locator } from '@playwright/test'
+import { LEAK_PASSWORD, choose, fx, openTool, pageImageCounts, pdfDoc, pngSize, readPdfTexts, readZip, run, runAndDownload, selectFiles } from './helpers'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 // Functional rows of spec section 10. Every output is checked with pdf.js in
 // Node (an implementation independent of the pdf-lib code that wrote it).
+
+// Count direct row changes separately from lazy thumbnails inside the cards.
+async function listChanges(list: Locator, action: () => Promise<void>) {
+  const watch = await list.evaluateHandle(root => {
+    const counts = { added: 0, removed: 0, tab: 0, disabled: 0 }
+    const observer = new MutationObserver(records => {
+      for (const r of records) {
+        if (r.target === root && r.type === 'childList') {
+          counts.added += r.addedNodes.length
+          counts.removed += r.removedNodes.length
+        } else if (r.attributeName === 'tabindex') counts.tab++
+        else if (r.attributeName === 'disabled') counts.disabled++
+      }
+    })
+    observer.observe(root, { childList: true, subtree: true, attributeFilter: ['tabindex', 'disabled'] })
+    return { observer, counts }
+  })
+  await action()
+  const changes = await watch.evaluate(({ observer, counts }) => { observer.disconnect(); return counts })
+  await watch.dispose()
+  return changes
+}
+
+test('file metadata: moving, running and removing keep the other 999 rows in place', async ({ page }) => {
+  await openTool(page, 'file-info')
+  await page.locator('.drop input').evaluate((input: HTMLInputElement) => {
+    const files = new DataTransfer()
+    for (let i = 0; i < 1000; i++) files.items.add(new File(['x'], `file-${i}.txt`, { type: 'text/plain' }))
+    input.files = files.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const list = page.locator('ul.files')
+  await expect(list.locator('li')).toHaveCount(1000)
+  const down = list.locator('[aria-label="Move file-0.txt down"]')
+  expect(await listChanges(list, () => down.click())).toMatchObject({ added: 1, removed: 1 })
+  await expect(down).toBeFocused()
+  await expect(list.locator('.name').first()).toHaveText('file-1.txt')
+  await expect(list.locator('.name').nth(1)).toHaveText('file-0.txt')
+  expect(await listChanges(list, () => run(page))).toMatchObject({ added: 0, removed: 0 })
+  await expect(page.locator('.results a.download')).toBeVisible()
+  const remove = list.locator('[aria-label="Remove file-0.txt"]')
+  expect(await listChanges(list, () => remove.click())).toMatchObject({ added: 0, removed: 1 })
+  await expect(list.locator('[aria-label="Remove file-2.txt"]')).toBeFocused()
+  await expect(list.locator('li')).toHaveCount(999)
+})
 
 test('merge 3+2 pages, order respected after Move up @mobile', async ({ page }) => {
   await openTool(page, 'merge')
@@ -44,12 +89,40 @@ test('extract "3,1"', async ({ page }) => {
   expect(await readPdfTexts(out.path)).toEqual(['Page 3', 'Page 1'])
 })
 
+test('extract saves ascending, reversed and sparse ranges with compact names and the exact typed page order', async ({ page }) => {
+  await openTool(page, 'extract')
+  await page.locator('.drop input').setInputFiles({
+    name: '資料.pdf', mimeType: 'application/pdf', buffer: readFileSync(fx('big-100p.pdf')),
+  })
+  const odd = Array.from({ length: 50 }, (_, i) => 2 * i + 1)
+  for (const { range, name, pages } of [
+    { range: '1-2', name: '資料-pages-1-2.pdf', pages: [1, 2] },
+    { range: '100-1', name: '資料-pages-100-1.pdf', pages: Array.from({ length: 100 }, (_, i) => 100 - i) },
+    { range: odd.join(','), name: '資料-extracted.pdf', pages: odd },
+  ]) {
+    await page.getByLabel('Pages to keep').fill(range)
+    const out = await runAndDownload(page)
+    expect(out.name).toBe(name)
+    await expect(page.locator('.results a.download')).toHaveAttribute('download', out.name)
+    expect(await readPdfTexts(out.path)).toEqual(pages.map(n => `Big page ${n}`))
+  }
+})
+
 test('delete "2"', async ({ page }) => {
   await openTool(page, 'delete')
   await selectFiles(page, [fx('three-pages.pdf')])
   await page.getByLabel('Pages to delete').fill('2')
   const out = await runAndDownload(page)
   expect(await readPdfTexts(out.path)).toEqual(['Page 1', 'Page 3'])
+})
+
+test('delete 𝟙 selects and removes page one, keeping page nine in the downloaded PDF', async ({ page }) => {
+  await openTool(page, 'delete')
+  await selectFiles(page, [fx('big-100p.pdf')])
+  await page.getByLabel('Pages to delete').fill('𝟙')
+  await expect(page.getByRole('option', { selected: true })).toHaveAttribute('aria-label', 'Page 1')
+  const out = await runAndDownload(page)
+  expect(await readPdfTexts(out.path)).toEqual(Array.from({ length: 99 }, (_, i) => `Big page ${i + 2}`))
 })
 
 test('reorder with the page-grid buttons: 3,1,2', async ({ page }) => {
@@ -76,7 +149,22 @@ test('reorder: a 500-page file gets a cell for every page and thumbnails as it s
   await expect(page.locator('.page-grid li')).toHaveCount(500)
   await expect(page.locator('.page-grid + .notice, .page-grid-wrap .notice')).toHaveCount(0)
   // Only what is near the viewport is rendered up front.
-  await expect(page.locator('.page-grid li img').first()).toBeVisible()
+  const grid = page.locator('ul.page-grid')
+  const thumbnail = grid.locator('li[data-page="0"] img')
+  await expect(thumbnail).toBeVisible()
+  const url = await thumbnail.getAttribute('src')
+  const later = page.getByRole('button', { name: 'Move later: page 1', exact: true })
+  const move = await listChanges(grid, () => later.click())
+  expect(move).toMatchObject({ removed: 1, added: 1, tab: 0 })
+  expect(move.disabled).toBeLessThanOrEqual(2)
+  await expect(later).toBeFocused()
+  await expect(grid.locator('li').first()).toHaveAttribute('data-page', '1')
+  await expect(thumbnail).toHaveAttribute('src', url!)
+  const arrow = await listChanges(grid, () => page.keyboard.press('ArrowRight'))
+  expect(arrow).toMatchObject({ removed: 0, added: 0, disabled: 0 })
+  expect(arrow.tab).toBeLessThanOrEqual(4)
+  await expect(page.getByRole('button', { name: 'Move earlier: page 3', exact: true })).toBeFocused()
+  await expect(later).toHaveAttribute('tabindex', '-1')
   expect(await page.locator('.page-grid li img').count()).toBeLessThan(250)
   const last = page.locator('.page-grid li[data-page="499"]')
   await last.scrollIntoViewIfNeeded()
@@ -85,6 +173,8 @@ test('reorder: a 500-page file gets a cell for every page and thumbnails as it s
   const middle = page.locator('.page-grid li[data-page="300"]')
   await middle.scrollIntoViewIfNeeded()
   await expect(middle.locator('img')).toBeVisible({ timeout: 60_000 })
+  const out = await runAndDownload(page)
+  expect(await readPdfTexts(out.path)).toEqual(['Huge page 2', 'Huge page 1', ...Array.from({ length: 498 }, (_, i) => `Huge page ${i + 3}`)])
 })
 
 test('rotate 90 on all pages (rotated.pdf: 0,90 becomes 90,180)', async ({ page }) => {

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { addPageNumbers, watermark } from './pdf-stamp'
+import { applyEditor, imageWatermark } from './editor-ops'
+import { addTextLayer } from './pdf-ocr'
 import { UnsupportedTextError, ValidationError } from './errors'
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { makePdf, pageTexts } from '../test/fixtures'
-import { PDFDocument, PDFName, PDFNumber, degrees, type PDFPage } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, degrees, type PDFPage } from 'pdf-lib'
 
 const wm = { text: 'DRAFT', fontSize: 48, opacity: 0.2, angle: 45, color: 'gray' as const }
 const pn = { position: 'bottom-center' as const, start: 1, format: 'n-of-total' as const, fontSize: 10 }
@@ -27,6 +29,63 @@ describe('watermark', () => {
 const PNG_1X1 = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))
 const IMG = { png: PNG_1X1, widthPt: 200, heightPt: 40 }
 const hi = { ...wm, text: 'गोपनीय', textImage: IMG }
+
+async function drawing(sharedArray = true) {
+  const doc = await PDFDocument.create()
+  const ctx = doc.context
+  const stream = ctx.register(ctx.stream('q 0 0 20 20 re f Q\n'))
+  const contents = ctx.register(ctx.obj([stream]))
+  const emptyMap = () => ctx.register(ctx.obj({}))
+  const resources = ctx.register(ctx.obj({ Font: emptyMap(), XObject: emptyMap(), ExtGState: emptyMap() }))
+  for (let i = 0; i < 2; i++) {
+    const page = doc.addPage([400, 500])
+    page.node.set(PDFName.Contents, sharedArray ? contents : ctx.obj([stream]))
+    page.node.set(PDFName.Resources, resources)
+  }
+  return doc.save()
+}
+
+describe('overlays on pages sharing source streams', () => {
+  it.each([true, false])('isolates selected and repeated stamps and per-page numbers (shared array: %s)', async shared => {
+    const src = await drawing(shared)
+    const first = await watermark(src, { ...wm, pages: [0] })
+    expect(await pageTexts(first)).toEqual(['DRAFT', ''])
+    const saved = await PDFDocument.load(first)
+    const other = saved.getPage(1).node
+    const original = other.lookup(PDFName.Contents, PDFArray)
+    expect(original.size()).toBe(1)
+    expect(saved.getPage(0).node.lookup(PDFName.Contents, PDFArray).asArray()).toContain(original.get(0))
+    for (const key of [PDFName.Font, PDFName.ExtGState]) expect(other.Resources()!.lookup(key, PDFDict).keys()).toEqual([])
+
+    const second = await watermark(first, { ...wm, text: 'REVIEW', pages: [1] })
+    expect(await pageTexts(second)).toEqual(['DRAFT', 'REVIEW'])
+    expect(await pageTexts(await addPageNumbers(src, { ...pn, format: 'n' }))).toEqual(['1', '2'])
+  })
+
+  it('keeps picture stamps and their resource entries on the selected page', async () => {
+    const input = await drawing()
+    const image = await imageWatermark(input, { type: 'image/png', bytes: PNG_1X1 },
+      { placement: 'center', widthPct: 20, margin: 0, angle: 0, opacity: 1, pages: [0] })
+    for (const out of [image, await watermark(input, { ...hi, pages: [0] })]) {
+      expect(await paintedImages(out, 1)).toHaveLength(1)
+      expect(await paintedImages(out, 2)).toHaveLength(0)
+      const doc = await PDFDocument.load(out)
+      expect(doc.getPage(1).node.Resources()!.lookup(PDFName.XObject, PDFDict).keys()).toEqual([])
+    }
+  })
+
+  it('keeps editor additions and invisible OCR words on their own pages', async () => {
+    const marked = await applyEditor(await drawing(), [{
+      id: 't1', kind: 'text', page: 1, text: 'EDITOR', fontSize: 16, bold: false, color: 'ink',
+      x: 20, y: 40, width: 100, height: 20, angle: 0, opacity: 1,
+    }])
+    expect(await pageTexts(marked)).toEqual(['', 'EDITOR'])
+    const text = await addTextLayer(await drawing(), [{
+      index: 0, imageWidth: 400, imageHeight: 500, lines: [{ top: 50, baseline: 70, words: [{ text: 'SCAN', x0: 40, x1: 90 }] }],
+    }])
+    expect(await pageTexts(text)).toEqual(['SCAN', ''])
+  })
+})
 
 // Replays page `pageNo`'s operator list, returning the displayed (viewer-space)
 // centre, width-edge angle and drawn size of each image paint.

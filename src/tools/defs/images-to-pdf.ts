@@ -29,19 +29,25 @@ const def: ToolDef<ImagesToPdfOptions> = {
   async run({ files, ops, signal, progress, warn }, opts) {
     if (files.length > MAX_IMAGES) throw new ValidationError(`${files.length} images is more than the limit of ${MAX_IMAGES} per run. Remove some, or make the PDF in groups and merge them.`)
     const imgs: ImageInput[] = []
+    const transfer: Transferable[] = []
     for (const [i, f] of files.entries()) {
       if (signal.aborted) throw new CancelledError('cancelled')
       progress(i, files.length, `Reading image ${i + 1} of ${files.length}`)
-      imgs.push(await normalizeImage(new Blob([f.bytes.slice()], { type: f.type }), {
+      const img = await normalizeImage(f.bytes, {
+        type: f.type,
         onMirrorLost: () => warn(`${f.name} is a mirrored photo that this browser could not decode, so it is in the PDF mirrored. Flip the image and add it again.`),
-      }))
+      })
+      // Redraws are disposable. Direct JPEGs and PNGs belong to the task;
+      // let the worker clone those once so cancellation and reruns stay safe.
+      if (img.bytes.buffer !== f.bytes.buffer) transfer.push(img.bytes.buffer)
+      imgs.push(img)
     }
     if (signal.aborted) throw new CancelledError('cancelled')
     progress(files.length, files.length, 'Building PDF')
     if (opts.pageSize === 'fit' && imgs.some(i => !i.dpi)) {
       warn('Some images do not store a print size, so their pages are sized at 96 pixels per inch (a 3000-pixel photo is about 31 inches wide). Choose A4 or Letter to fit the paper instead.')
     }
-    const bytes = await ops.run('imagesToPdf', [imgs, opts], signal)
+    const bytes = await ops.run('imagesToPdf', [imgs, opts], signal, { transfer })
     return [{ name: outName(files[0]!.name, 'images', 'pdf'), type: 'application/pdf', bytes }]
   },
 }

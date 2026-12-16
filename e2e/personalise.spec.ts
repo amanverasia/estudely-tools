@@ -1,6 +1,7 @@
 import { Canvas } from '@napi-rs/canvas'
 import { expect, type Page, test } from '@playwright/test'
 import { degrees, PDFDocument, PDFName, PDFNumber, rgb } from 'pdf-lib'
+import { OPS } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { choose, cspViolations, expectInjectionBlocked, fx, LEAK_MARKER, openDownloadedPdf, openTool, pdfDoc,
   readZip, runAndDownload, runButton, selectFiles, status, watchNetwork } from './helpers'
 
@@ -121,6 +122,47 @@ test('correct, position, skip and sample a class list before exporting a ZIP and
   expect(await csp.violations()).toEqual([])
   expect(csp.consoleProblems).toEqual([])
   expect(csp.pageErrors).toEqual([])
+})
+
+test('retyping or pasting the print width preserves a narrow right-aligned field in the exported PDF', async ({ page }) => {
+  await openTool(page, 'personalise')
+  const template = new Canvas(210, 210)
+  const g = template.getContext('2d')
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, 210, 210)
+  await page.locator('.drop input').setInputFiles({ name: 'square.png', mimeType: 'image/png', buffer: template.toBuffer('image/png') })
+  const width = page.getByLabel('Image print width (mm)')
+  await expect(width).toHaveValue('210')
+  await csv(page, 'ID\n1\n2')
+  const left = page.getByLabel('Left (mm)'), baseline = page.getByLabel('Baseline from top (mm)')
+  const fieldWidth = page.getByLabel('Field width (mm)')
+  await left.fill('11.3')
+  await baseline.fill('51.7')
+  await fieldWidth.fill('3.5')
+  await page.getByLabel('Font size (pt)').fill('7')
+  await choose(page, 'Text alignment', 'Right')
+  await button(page, 'Just this row').click()
+  async function placement() {
+    const task = openDownloadedPdf((await runAndDownload(page)).path)
+    try {
+      const sheet = await (await task.promise).getPage(1)
+      const { fnArray, argsArray } = await sheet.getOperatorList()
+      // Only the text stamp is translated; the background starts at (0, 0).
+      const moves = argsArray.filter((args, i) => fnArray[i] === OPS.transform && (args[4] || args[5]))
+      expect(moves).toHaveLength(1)
+      return moves[0]
+    } finally { await task.destroy() }
+  }
+  const original = await placement()
+  await width.fill('')
+  await width.pressSequentially('210')
+  await expect(left).toHaveValue('11.3')
+  await expect(baseline).toHaveValue('51.7')
+  await expect(fieldWidth).toHaveValue('3.5')
+  expect(await placement()).toEqual(original)
+  await width.fill('')
+  await width.fill('210')
+  expect(await placement()).toEqual(original)
 })
 
 test('drag a field on an image and review Indic names with the device fonts', async ({ page }) => {

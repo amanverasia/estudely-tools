@@ -226,6 +226,7 @@ test('reject a long low-rate WAV and a multichannel WAV before native decoding @
 test('compressed audio preflight stays local under the page CSP', async ({ page }) => {
   const check = await privacy(page)
   await openTool(page, 'trim-audio')
+  await expect(page.locator('.drop input')).toHaveAttribute('accept', /(?:^|,)\.webm(?:,|$)/)
   // A media element would create a blocked blob: request in WebKit. Check
   // the real preflight and allow a native decoder to reject the empty frames.
   const attempts = await page.evaluateHandle(() => {

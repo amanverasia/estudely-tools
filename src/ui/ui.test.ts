@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { localizeView } from '../i18n/view'
 import { Task, type InputFile, type OutputFile } from '../job/task'
 import { takePending } from '../lib/handoff'
 import { dropzone } from './dropzone'
@@ -47,6 +48,85 @@ describe('fileList', () => {
     fl.el.querySelector<HTMLButtonElement>('button[aria-label="Move a.pdf up"]')!.click()
     expect(task.inputs.map(f => f.id)).toEqual(['a', 'b'])
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Move a.pdf up')
+  })
+  it('keeps duplicate picks distinct, including after intake, translation, a lock and repeated moves', async () => {
+    const task = new Task()
+    const first = file('a', 'Run 123.pdf')
+    task.inputs = [first, file('b', first.name)]
+    const onChange = vi.fn()
+    const list = fileList(task, { reorderable: true, onChange })
+    document.body.append(list.el)
+    const row = list.el.firstElementChild!
+    const down = row.querySelector<HTMLButtonElement>('[data-act=down]')!
+    const view = localizeView(list.el)
+    const lang = document.documentElement.lang
+    try {
+      document.documentElement.lang = 'gu'
+      view.refresh()
+      list.setLocked(true)
+      await Promise.resolve()
+      expect(down.disabled).toBe(true)
+      expect(down.title).toBe('કામ ચાલુ હોય ત્યારે ઉપલબ્ધ નથી')
+      first.pageCount = 1
+      task.inputs.push({ ...file('c', 'new.pdf'), pageCount: 3 })
+      list.render()
+      expect(list.el.querySelector('button:enabled')).toBeNull()
+      list.setLocked(false)
+      down.click(); down.click(); down.click() // last move is now at the edge
+      await Promise.resolve()
+      expect(task.inputs.map(f => f.id)).toEqual(['b', 'c', 'a'])
+      expect(onChange).toHaveBeenCalledTimes(2)
+      expect(list.el.lastElementChild).toBe(row)
+      expect(document.activeElement).toBe(down)
+      expect(down.hasAttribute('title')).toBe(false)
+      expect(down.getAttribute('aria-label')).toBe('Run 123.pdf નીચે ખસેડો')
+      expect(row.querySelector('.meta')!.textContent).toContain('૧ પાનું')
+      expect(list.el.children[1]!.querySelector('.meta')!.textContent).toContain('૩ પાનાં')
+      document.documentElement.lang = 'en'
+      view.refresh()
+      expect(down.getAttribute('aria-label')).toBe('Move Run 123.pdf down')
+      expect(row.querySelector('.meta')!.textContent).toBe('10 B · 1 page')
+    } finally { view.dispose(); document.documentElement.lang = lang }
+  })
+  it('only claims internal drops, cancels stale drags and focuses adjacent Remove buttons', () => {
+    const task = new Task()
+    task.inputs = ['a', 'b', 'c'].map(id => file(id, id))
+    const onChange = vi.fn()
+    const list = fileList(task, { reorderable: true, onChange })
+    document.body.append(list.el)
+    const row = (id: string) => list.el.querySelector<HTMLLIElement>(`[data-id="${id}"]`)!
+    const send = (el: Element, type: string, external = false) => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      if (external) Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'] } })
+      el.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const target = row('c').querySelector('.name')!
+    send(row('a'), 'dragstart')
+    send(row('a'), 'dragend')
+    expect(send(target, 'drop')).toBe(false)
+    send(row('a'), 'dragstart')
+    expect(send(target, 'drop', true)).toBe(false)
+    send(row('a'), 'dragstart')
+    list.setLocked(true)
+    expect(row('a').draggable).toBe(false)
+    expect(send(target, 'drop', true)).toBe(false)
+    list.setLocked(false)
+    expect(send(target, 'drop')).toBe(false)
+    expect(onChange).not.toHaveBeenCalled()
+    send(row('a'), 'dragstart')
+    expect(send(target, 'dragover')).toBe(true)
+    expect(send(target, 'drop')).toBe(true)
+    expect(task.inputs.map(f => f.id)).toEqual(['b', 'c', 'a'])
+    expect(list.el.lastElementChild).toBe(row('a'))
+    const remove = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-act=remove]')!
+    const middle = remove('c')
+    remove('a').click()
+    expect(document.activeElement).toBe(middle)
+    remove('b').click()
+    expect(document.activeElement).toBe(middle)
+    expect(task.inputs.map(f => f.id)).toEqual(['c'])
+    expect(onChange).toHaveBeenCalledTimes(3)
   })
   it('shows no move buttons when not reorderable', () => {
     const task = new Task(); task.inputs = [file('a', 'a.pdf')]
@@ -215,17 +295,30 @@ describe('pageGrid', () => {
   it('order mode drag: dropping on the next card swaps them, downward drops take the target slot, a cancelled drag stays inert', () => {
     const drag = (g: ReturnType<typeof pageGrid>, from: number, to: number) => {
       const cell = (n: number) => g.el.querySelector<HTMLElement>(`li[data-page="${n}"]`)!
+      const observer = new MutationObserver(() => {})
+      observer.observe(g.el.querySelector('ul')!, { childList: true })
       cell(from).dispatchEvent(new Event('dragstart', { bubbles: true }))
       cell(to).dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }))
+      const changes = observer.takeRecords()
+      observer.disconnect()
+      expect(changes.flatMap(r => [...r.removedNodes])).toEqual([cell(from)])
+      expect([...g.el.querySelectorAll('li')].map(li => Number(li.dataset.page))).toEqual(g.order())
     }
     const mk = () => { const g = pageGrid({ ...file('a', 'a.pdf'), pageCount: 4 }, { mode: 'order', signal: new AbortController().signal }); document.body.append(g.el); return g }
     let g = mk(); drag(g, 0, 1); expect(g.order()).toEqual([1, 0, 2, 3])
-    g = mk(); drag(g, 0, 3); expect(g.order()).toEqual([1, 2, 3, 0])
+    g = mk()
+    g.el.querySelector<HTMLButtonElement>('[data-page="1"] [data-act="earlier"]')!.focus()
+    drag(g, 0, 3)
+    expect(g.order()).toEqual([1, 2, 3, 0])
+    expect(document.activeElement!.getAttribute('aria-label')).toBe('Move later: page 2')
+    expect([...g.el.querySelectorAll('button:disabled')].map(b => b.getAttribute('aria-label'))).toEqual(['Move earlier: page 2', 'Move later: page 1'])
     g = mk(); drag(g, 3, 0); expect(g.order()).toEqual([3, 0, 1, 2])
     g = mk()
     g.el.querySelector<HTMLElement>('li[data-page="0"]')!.dispatchEvent(new Event('dragstart', { bubbles: true }))
     g.el.querySelector<HTMLElement>('li[data-page="0"]')!.dispatchEvent(new Event('dragend', { bubbles: true }))
-    g.el.querySelector<HTMLElement>('li[data-page="2"]')!.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }))
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    g.el.querySelector<HTMLElement>('li[data-page="2"]')!.dispatchEvent(drop)
+    expect(drop.defaultPrevented).toBe(false)
     expect(g.order()).toEqual([0, 1, 2, 3])
   })
   it('has a cell for every page of a 500-page file (no cap) and renders only the visible ones', async () => {

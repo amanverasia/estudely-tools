@@ -132,6 +132,12 @@ describe('extract (typed order and repeats)', () => {
     expect(o!.name).toBe('doc-pages-3_1.pdf')
     expect(await pageTexts(o!.bytes as Uint8Array)).toEqual(['Page 3', 'Page 1'])
   })
+  it('uses a short name for a long sparse selection without shortening the selection itself', async () => {
+    const pages = Array.from({ length: 50 }, (_, i) => 99 - 2 * i)
+    const [o] = await exec(extract, [await file('資料.pdf', { pages: 100 })], el => { inputs(el)[0]!.value = pages.join(',') })
+    expect(o!.name).toBe('資料-extracted.pdf')
+    expect(await pageTexts(o!.bytes as Uint8Array)).toEqual(pages.map(n => `Page ${n}`))
+  })
 })
 
 describe('delete', () => {

@@ -103,6 +103,27 @@ describe('status after the files change', () => {
     await vi.waitFor(() => expect(statusText(root)).toBe('2 PDFs selected.'))
     dispose()
   })
+  it('checks the combined image count before buffering, without counting PDFs, and allows retry after removal', async () => {
+    const root = document.createElement('main'); document.body.append(root)
+    const dispose = toolPage(root, { ...meta, id: 'workflows', accept: 'mixed', needsPageCount: true })
+    const image = new File(['x'], 'scan.jpg', { type: 'image/jpeg' })
+    const read = vi.spyOn(image, 'arrayBuffer')
+    const images = Array<File>(300).fill(image)
+    pick(root, [...images, image])
+    expect(statusText(root)).toContain('300 images')
+    expect(read).not.toHaveBeenCalled()
+    pick(root, [pdfFile('a.pdf'), ...images])
+    await vi.waitFor(() => expect(root.querySelectorAll('ul.files li')).toHaveLength(301))
+    expect(read).toHaveBeenCalledTimes(300)
+    pick(root, [image])
+    expect(statusText(root)).toContain('No files were added')
+    expect(read).toHaveBeenCalledTimes(300)
+    root.querySelector<HTMLButtonElement>('ul.files li:last-child [data-act=remove]')!.click()
+    pick(root, [image])
+    await vi.waitFor(() => expect(statusText(root)).toBe('301 files selected.'))
+    expect(read).toHaveBeenCalledTimes(301)
+    dispose()
+  })
   it('files skipped because of their type are a note beside the list, not an error', async () => {
     const root = document.createElement('main'); document.body.append(root)
     const dispose = toolPage(root, meta)
@@ -523,6 +544,35 @@ describe('toolPage', () => {
     }
     const btn = (root: HTMLElement, text: string) => [...root.querySelectorAll('button')].find(b => b.textContent === text)!
     const runRowHidden = (root: HTMLElement) => root.querySelector('.run-row')!.hasAttribute('hidden')
+
+    it('only retires the previous form and downloads after a replacement passes intake', async () => {
+      const root = document.createElement('main'); document.body.append(root)
+      const dispose = toolPage(root, { ...meta, id: 'metadata', multiple: false, needsPageCount: true })
+      pick(root, new File(['%PDF'], 'first.pdf'))
+      await vi.waitFor(() => expect(runRowHidden(root)).toBe(false))
+      const form = root.querySelector('.options')!.firstElementChild
+      btn(root, 'Run').click()
+      await vi.waitFor(() => expect(created).toHaveLength(2))
+      const kept = root.querySelector('.results a.download')
+      h.failPages = 1
+      pick(root, new File(['bad'], 'broken.pdf'))
+      await vi.waitFor(() => expect(root.querySelector('p.status')!.textContent).toMatch(/couldn't be read/))
+      const { f, release } = slowFile('cancelled.pdf')
+      pick(root, f)
+      btn(root, 'Cancel reading').click()
+      await vi.waitFor(() => expect(btn(root, 'Run').disabled).toBe(false))
+      release()
+      expect(root.querySelector('.files .name')!.textContent).toBe('first.pdf')
+      expect(root.querySelector('.options')!.firstElementChild).toBe(form)
+      expect(root.querySelector('.results a.download')).toBe(kept)
+      expect(revoked).toEqual([])
+      pick(root, new File(['%PDF'], 'replacement.pdf'))
+      await vi.waitFor(() => expect(root.querySelector('.files .name')!.textContent).toBe('replacement.pdf'))
+      expect(root.querySelector('.options')!.firstElementChild).not.toBe(form)
+      expect(root.querySelector('.results')).toBeNull()
+      expect(revoked).toEqual(created)
+      dispose()
+    })
 
     it('warm-up cannot open a form on a PDF still being checked by the worker', async () => {
       let warmed!: () => void, checked!: () => void

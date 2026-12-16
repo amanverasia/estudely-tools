@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { type PDFDict, PDFDocument, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib'
+import { type PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts } from 'pdf-lib'
 import type { OpsClient } from '../../job/ops-client'
 import type { InputFile } from '../../job/task'
 import { ValidationError } from '../../lib/errors'
@@ -56,7 +56,7 @@ const ctx = (files: InputFile[]): ToolCtx => ({
   files, ops, signal: new AbortController().signal,
   progress: () => {}, warn: m => { warnings.push(m) }, detail: el => { details.push(el) },
 })
-const textInputs = (el: HTMLElement) => [...el.querySelectorAll<HTMLInputElement>('input[type="text"], input:not([type])')]
+const textInputs = (el: HTMLElement) => [...el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[type="text"], input:not([type]), textarea')]
 
 async function go<O>(def: { form: (c: { files: InputFile[]; signal: AbortSignal }) => { el: HTMLElement; read: (n?: number) => O }; run: (c: ToolCtx, o: O) => Promise<{ name: string; type: string; bytes: Uint8Array | Blob }[]> }, files: InputFile[], set?: (el: HTMLElement) => void) {
   const form = def.form({ files, signal: new AbortController().signal })
@@ -140,6 +140,33 @@ describe('metadata', () => {
     expect(out!.bytes).toEqual(f.bytes)
     expect(warnings.some(m => /Nothing changed/.test(m))).toBe(true)
   })
+
+  it('shows multiline Info entries and preserves their exact line endings until edited', async () => {
+    const doc = await PDFDocument.create()
+    doc.addPage()
+    doc.setTitle('Line\nBreak')
+    doc.setAuthor('Original')
+    doc.setSubject('First\r\nSecond')
+    doc.setKeywords(['Alpha\rBeta'])
+    const f = file('lines.pdf', await doc.save())
+    const form = metadataDef.form(ctx([f]))
+    const fields = form.el.querySelectorAll('textarea')
+    await vi.waitFor(() => expect(fields[0]?.value).toBe('Line\nBreak'))
+    expect(fields[2]!.value).toBe('First\nSecond')
+    expect(fields[3]!.value).toBe('Alpha\nBeta')
+    const [unchanged] = await metadataDef.run(ctx([f]), form.read())
+    expect(unchanged!.bytes).toEqual(f.bytes)
+
+    fields[1]!.value = 'Edited'
+    expect(form.read().fields).toEqual({ author: 'Edited' })
+    const [edited] = await metadataDef.run(ctx([f]), form.read())
+    expect(await readMetadata(edited!.bytes as Uint8Array)).toMatchObject({
+      title: 'Line\nBreak', author: 'Edited', subject: 'First\r\nSecond', keywords: 'Alpha\rBeta',
+    })
+    fields[2]!.value = 'New\nSubject'
+    const [multiline] = await metadataDef.run(ctx([f]), form.read())
+    expect((await readMetadata(multiline!.bytes as Uint8Array)).subject).toBe('New\nSubject')
+  })
 })
 
 describe('extract-images and attachments', () => {
@@ -211,6 +238,73 @@ describe('flatten', () => {
 })
 
 describe('fill-forms', () => {
+  it.each(['One\rTwo', 'One\r\nTwo', 'One\nTwo', 'α\rβ', 'α\nβ'])('preserves untouched text and its appearance: %j', async value => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage()
+    const paragraph = doc.getForm().createTextField('Paragraph')
+    paragraph.enableMultiline()
+    paragraph.setText(value)
+    const font = await doc.embedFont(value.startsWith('α') ? StandardFonts.Symbol : StandardFonts.Helvetica)
+    paragraph.addToPage(page, { x: 20, y: 100, width: 200, height: 80, font })
+    const appearance = paragraph.acroField.getWidgets()[0]!.getNormalAppearance().toString()
+    const other = doc.getForm().createTextField('Other')
+    other.addToPage(page, { x: 20, y: 30, width: 200, height: 40 })
+    const f = file('paragraph.pdf', await doc.save({ updateFieldAppearances: false }))
+    const form = fillFormsDef.form(ctx([f]))
+    await vi.waitFor(() => expect(form.el.querySelector('textarea')?.value).toBe(value.replace(/\r\n?/g, '\n')))
+    const [unchanged] = await fillFormsDef.run(ctx([f]), form.read())
+    expect(unchanged!.bytes).toEqual(f.bytes)
+
+    form.el.querySelector<HTMLInputElement>('input[type="text"]')!.value = 'Edited'
+    expect(form.read().values).toEqual({ Other: 'Edited' })
+    const [out] = await fillFormsDef.run(ctx([f]), form.read())
+    const saved = (await PDFDocument.load(out!.bytes as Uint8Array)).getForm()
+    expect(saved.getTextField('Other').getText()).toBe('Edited')
+    const preserved = saved.getTextField('Paragraph')
+    expect(preserved.getText()).toBe(value)
+    expect(preserved.acroField.getWidgets()[0]!.getNormalAppearance().toString()).toBe(appearance)
+  })
+
+  it('preselects choices by export value and sends exports for the selected labels', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage()
+    const regions = [
+      [PDFString.of('N'), PDFString.of('North')],
+      [PDFString.of('S'), PDFString.of('South')],
+      PDFString.of('Other'),
+    ]
+    const region = doc.getForm().createDropdown('Region')
+    region.acroField.dict.set(PDFName.of('Opt'), doc.context.obj(regions))
+    region.select('North')
+    region.addToPage(page, { x: 10, y: 200 })
+    region.acroField.dict.set(PDFName.of('V'), PDFString.of('N'))
+    const coverage = doc.getForm().createOptionList('Coverage')
+    coverage.enableMultiselect()
+    coverage.acroField.dict.set(PDFName.of('Opt'), doc.context.obj(regions))
+    coverage.select(['North', 'Other'])
+    coverage.addToPage(page, { x: 10, y: 50 })
+    coverage.acroField.dict.set(PDFName.of('V'), doc.context.obj([PDFString.of('N'), PDFString.of('Other')]))
+    const f = file('choices.pdf', await doc.save({ updateFieldAppearances: false }))
+    const form = fillFormsDef.form(ctx([f]))
+    await vi.waitFor(() => expect(form.el.querySelectorAll('input')).toHaveLength(6))
+    const radios = [...form.el.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+    const boxes = [...form.el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    expect(radios.map(r => r.parentElement!.textContent)).toEqual(['North', 'South', 'Other'])
+    expect(radios.map(r => r.checked)).toEqual([true, false, false])
+    expect(boxes.map(b => b.checked)).toEqual([true, false, true])
+    const [unchanged] = await fillFormsDef.run(ctx([f]), form.read())
+    expect(unchanged!.bytes).toEqual(f.bytes)
+
+    radios[1]!.click()
+    boxes[0]!.click()
+    boxes[1]!.click()
+    expect(form.read().values).toEqual({ Region: 'S', Coverage: ['S', 'Other'] })
+    const [out] = await fillFormsDef.run(ctx([f]), form.read())
+    const saved = (await PDFDocument.load(out!.bytes as Uint8Array)).getForm()
+    expect(saved.getDropdown('Region').getSelected()).toEqual(['S'])
+    expect(saved.getOptionList('Coverage').getSelected()).toEqual(['S', 'Other'])
+  })
+
   it('builds controls from the fields, sends only changes, and fills them', async () => {
     warnings.length = 0
     const f = file('form.pdf', await smallFormPdf())

@@ -16,21 +16,25 @@ export interface JsonNode {
 
 export const inputLimit = 2_000_000
 export const inputError = 'Use at most 2,000,000 input characters.'
+export const tableCellLimit = 200_000
+export const tableSizeError = 'Use a smaller table. The limit is 2 million input characters and 200,000 cells.'
 
-// Match data-csv's jsonToRows, including the rectangular expansion limit.
-// Only decode validated key strings for equality; never build a keyed object.
+// Check the same shape and rectangular expansion for conversion and handoff.
+// Decode only validated key strings, keeping the columns in source order.
 function flatRecords(root: JsonNode) {
-  if (root.token !== '[' || !root.children?.length) return false
-  const keys = new Set<string>()
+  const shape = 'Use a non-empty JSON array of flat records. Values can be text, numbers, true, false or null.'
+  if (root.token !== '[' || !root.children?.length) return shape
+  const columns = new Map<string, number>()
   for (const record of root.children) {
-    if (record.token !== '{') return false
+    if (record.token !== '{') return shape
     for (const item of record.children!) {
-      if (item.children) return false
-      keys.add(JSON.parse(item.key!))
+      if (item.children) return shape
+      const key: string = JSON.parse(item.key!)
+      if (!columns.has(key)) columns.set(key, columns.size)
+      if (columns.size * (root.children.length + 1) > tableCellLimit) return tableSizeError
     }
-    if (keys.size * (root.children.length + 1) > 200_000) return false
   }
-  return keys.size > 0
+  return columns.size ? { columns, records: root.children } : shape
 }
 
 // Other tools can parse numbers as doubles. Be conservative about decimal
@@ -45,8 +49,9 @@ function precisionRisk(token: string) {
 
 // A bounded JSON grammar gives the same error location on every engine.
 // Native SyntaxError messages can contain excerpts of the input.
-export function processJson({ text, mode, indent }: JsonRequest) {
-  if (text.length > inputLimit) throw new ValidationError(inputError)
+function parseJson({ text, mode, indent }: JsonRequest, forCsv = false) {
+  if (text.length > inputLimit) throw new ValidationError(forCsv ? tableSizeError : inputError)
+  if (forCsv) text = text.trim()
   let pos = 0, count = 0, duplicates = 0, risky = 0
   const pretty = mode === 'format'
   const output: string[] = []
@@ -116,7 +121,7 @@ export function processJson({ text, mode, indent }: JsonRequest) {
         digits()
       }
       const token = text.slice(start, pos)
-      if (precisionRisk(token)) risky++
+      if (!forCsv && precisionRisk(token)) risky++
       return token
     }
     for (const word of ['true', 'false', 'null']) {
@@ -130,7 +135,12 @@ export function processJson({ text, mode, indent }: JsonRequest) {
     return fail('Expected a JSON value. Strings need double quotes.')
   }
   function value(depth: number, key?: string): JsonNode {
-    if (++count > 50_000) fail('The limit is 50,000 values including objects and arrays.')
+    // A valid table needs at most one record object per cell, plus the
+    // primitive cells and root. Don't impose the tree viewer's smaller cap.
+    if (++count > (forCsv ? 2 * tableCellLimit : 50_000)) {
+      if (forCsv) throw new ValidationError(tableSizeError)
+      fail('The limit is 50,000 values including objects and arrays.')
+    }
     const token = text[pos]
     if (token !== '[' && token !== '{') {
       const raw = primitive()
@@ -173,8 +183,22 @@ export function processJson({ text, mode, indent }: JsonRequest) {
   space()
   if (pos !== text.length) fail('Unexpected text after the JSON value.')
   const result = mode === 'validate' ? text : output.join('')
-  const csvReady = !duplicates && !risky && result.length <= 2_000_000 && flatRecords(root)
-  return { result, root, count, duplicates, risky, csvReady }
+  return { result, root, count, duplicates, risky }
+}
+
+export function parseJsonRecords(text: string) {
+  const { root, duplicates } = parseJson({ text, mode: 'validate', indent: '  ' }, true)
+  if (duplicates) throw new ValidationError('Repeated keys cannot share a CSV column. Use each key only once per record.')
+  const table = flatRecords(root)
+  if (typeof table === 'string') throw new ValidationError(table)
+  return table
+}
+
+export function processJson(request: JsonRequest) {
+  const data = parseJson(request)
+  const { result, root, duplicates, risky } = data
+  const csvReady = !duplicates && !risky && result.length <= inputLimit && typeof flatRecords(root) !== 'string'
+  return { ...data, csvReady }
 }
 
 export type JsonReply = ReturnType<typeof processJson> | { error: string }
