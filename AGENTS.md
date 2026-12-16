@@ -1,6 +1,6 @@
 # Estudely Tools — development guide
 
-[amanverasia/estudely-tools](https://github.com/amanverasia/estudely-tools) is the public `origin` for development, issues and pull requests. `main` tracks `origin/main`. Base new branches on the public `main`. The app runs at [tools.esdy.cc](https://tools.esdy.cc/).
+[amanverasia/estudely-tools](https://github.com/amanverasia/estudely-tools) is the public `origin` for development, issues and pull requests. `main` tracks `origin/main` and requires a pull request. Start work on a topic branch from the current public `origin/main`. The app runs at [tools.esdy.cc](https://tools.esdy.cc/).
 
 ## Before editing
 
@@ -47,7 +47,8 @@ Follow [how to add a tool](docs/ARCHITECTURE.md#how-to-add-a-tool). Keep the roa
 
 ## Publishing
 
-- Commit and push only when explicitly requested. Before committing, verify the checkout uses the owner-approved GitHub no-reply identity. Keep account emails out of tracked instructions.
+- Commit and push only when explicitly requested. “Commit and push” means the topic branch and a PR into `main`, unless the owner asks for a branch only. Never push directly to `main` or bypass the ruleset. Before committing, verify the checkout uses the owner-approved GitHub no-reply identity. Keep account emails out of tracked instructions.
 - Stage explicit paths, never `git add -A`. Review `git diff --cached` and run `git diff --cached --check`. Record `dist-manifest.json` only with a verified release.
 - Before pushing, check `git remote get-url --push origin` points to `amanverasia/estudely-tools`. Push only the requested branch or individual tag. Keep archival refs and private history local; never use `--mirror`, `--all` or `--tags`. After pushing, verify the upstream and working tree with `git status --short --branch`.
-- Get separate owner approval for a release tag push, any Cloudflare change (including deploy, version upload, rollback, routes, domains, DNS, secrets and resources), or adding a Worker script or binding. Keep `wrangler dev` local. See [release checks](docs/RELEASE.md).
+- Use the [PR template](.github/pull_request_template.md). Put a separate `Fixes #123` line in the PR body for each completed issue (up to ten). For larger batches see [issue linking](docs/RELEASE.md#get-a-change-into-main). Partial work uses `Refs #123`. Check the links before handoff. Merge only when requested, with a merge commit after `verify` and `e2e` pass and review conversations are resolved.
+- Check the merged `main` run before release. Deployment and publishing a version are separate owner decisions. Get explicit approval for each release tag, any Cloudflare change (including deploy, version upload, rollback, routes, domains, DNS, secrets and resources), or adding a Worker script or binding. Keep `wrangler dev` local. Follow the [release workflow](docs/RELEASE.md).
