@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 216" width="300" height="216">
+  <defs>
+    <pattern id="dot-grid" width="9" height="9" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".78" fill="#a99e88"/></pattern>
+    <pattern id="hatching" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(31)"><path d="M0 0v4" stroke="#2b4c7e" stroke-width="1.4"/></pattern>
+  </defs>
+  <path fill="url(#dot-grid)" opacity=".65" d="M4 16h290v174H4z"/>
+  <g stroke="#2b4c7e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m53 156 92 54 122-66-86-42Z" fill="url(#hatching)" opacity=".7" stroke="none"/>
+    <path d="m38 126 117-62 92 51-115 67Z" fill="#faf8f3"/>
+    <path d="m38 126 8-66 38-20 9 9 66-34 1 58-18 71-10 38Z" fill="#bed1e3"/>
+    <path d="m45 125 7-61 32-17 8 9 62-33" fill="none"/>
+    <path d="M56 126 74 26l51 19 10 21-15 81Z" fill="#fffdf5"/>
+    <path d="m125 45-3 16 13 5M80 47l30 11M78 54l36 13M77 62l27 10M76 70l16 6" fill="none"/>
+    <path d="M96 116 119 6l69 24 18 30-23 94Z" fill="#faf8f3"/>
+    <path d="m188 30-6 22 24 8Z" fill="#bed1e3"/>
+    <path d="m128 27 40 14m-42-7 48 17m-50-9 36 13" fill="none"/>
+    <path d="m120 57 44 16-2 7-44-16Z" fill="#d55f27" stroke="#c2410c"/>
+    <path d="m118 147 42-87 76 26-39 91Z" fill="#fffdf5"/>
+    <path d="m146 114 21-43 57 20-19 42Z" fill="#e3ebef"/>
+    <circle cx="197" cy="94" r="7" fill="#e2733b" stroke="#c2410c"/>
+    <path d="m148 111 25-16 11 19 15-6 9 20-3 5-59-19Z" fill="#aec3dd"/>
+    <path d="m38 126 94 53 115-64-8 29-108 60-87-49Z" fill="#2b4c7e"/>
+    <path d="m38 126 94 53-1 25-87-49Z" fill="#d9e2ea"/>
+    <path d="m49 150 73 42" stroke-dasharray="1 3"/>
+    <path d="m131 204 9-77 43-24 11 7 63-35-8 63Z" fill="#f29457"/>
+    <path d="m137 193 8-62 37-21 11 7 58-32" stroke="#ffc899" fill="none"/>
+    <path d="m167 142 42-23-2 17-42 23Z" fill="#faf8f3"/>
+    <path d="m174 146 25-14" stroke-width="1.3"/>
+    <path d="M18 72h13m-6.5-6.5v13M258 35h13m-6.5-6.5v13M273 160h10m-5-5v10M63 190h10m-5-5v10" fill="none" stroke-width="1.2"/>
+  </g>
+</svg>

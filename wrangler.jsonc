@@ -1,0 +1,15 @@
+// Cloudflare deployment: static files only (Workers Static Assets). No Worker
+// script runs, so requests are free and nothing about a visitor is logged by us.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tools-esdy",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./dist",
+    // Hash routes (#/merge) mean the only HTML is index.html; a missing asset
+    // (e.g. a stale chunk) must 404, never get index.html served as JS.
+    "not_found_handling": "none"
+  },
+  "routes": [{ "pattern": "tools.esdy.cc", "custom_domain": true }],
+  "observability": { "enabled": false }
+}

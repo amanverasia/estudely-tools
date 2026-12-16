@@ -1,0 +1,15 @@
+.scanner-camera {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+}
+.scanner-camera button { min-height: 44px; padding-inline: 14px; }
+.scanner-camera [role="status"]:empty { display: none; }
+.scanner-camera video {
+  width: min(100%, 36rem);
+  max-height: 44vh;
+  object-fit: contain;
+  background: var(--paper);
+  border-radius: 4px;
+}

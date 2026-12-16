@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estudely Tools · Eight homepage designs</title>
+<style>
+  * { box-sizing: border-box }
+  html, body, fieldset, legend, h1, h2, h3, p { margin: 0; padding: 0 }
+  body { color: var(--foreground, #27292d); font: 14px/1.4 var(--font-sans, system-ui, sans-serif) }
+  main {
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    --serif: "Source Serif 4 Variable", "Source Serif 4", Georgia, "Times New Roman", serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --line: var(--border, #d6d8dd);
+    --hint: var(--muted-foreground, #646b76);
+    --curve: var(--radius, 10px);
+    --blue: #2b4c7e;
+    max-width: 1040px; margin-inline: auto;
+  }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+  .i { display: inline-block; width: 18px; height: 18px; flex: none; vertical-align: middle;
+    fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+  .art { display: block; width: 100%; height: auto; flex: none }
+  .row, .brand, .action, .finder { display: flex; align-items: center; gap: 8px }
+  .split { justify-content: space-between }
+  .brand { white-space: nowrap; gap: 7px }
+  .action { justify-content: center; font-weight: 600; min-height: 44px; padding: 0 16px; white-space: nowrap }
+  .finder { min-height: 46px; padding: 0 14px; gap: 10px }
+  .finder kbd { font: 12px var(--mono); padding: 2px 6px; border: 1px solid; border-color: color-mix(in srgb, currentColor 35%, transparent); border-radius: 5px }
+  .end, .finder kbd { margin-left: auto }
+  .caps { font: 11px/1.4 var(--mono); letter-spacing: .09em; text-transform: uppercase }
+  .dot { width: 7px; height: 7px; background: currentColor; border-radius: 50%; display: inline-block; flex: none }
+  .mobile { display: none }
+
+  /* One native radio group: the labelled arrows also move to an adjacent radio.
+     All pages share one grid cell, so switching never changes the frame height. */
+  fieldset { border: 0; min-width: 0 }
+  .choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px }
+  .choices label, .pager label {
+    min-height: 44px; position: relative; display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 550; cursor: pointer; user-select: none; border-radius: var(--curve);
+  }
+  .choices label { border: 1px solid var(--line); padding-inline: clamp(6px, 1.5vw, 16px) }
+  .choices input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+  .choices b { color: var(--hint); font: 12px var(--font-mono, monospace) }
+  .choices i { margin-left: auto; width: 17px; height: 17px; border-radius: 50%; flex: none;
+    background: linear-gradient(130deg, var(--a) 49%, var(--b) 50%); box-shadow: inset 0 0 0 1px #80808025 }
+  .choices label:has(:checked) { box-shadow: inset 0 0 0 1px; border-color: currentColor; background: var(--secondary, #f0f2f6) }
+  .choices label:has(:focus-visible) { outline: 2px solid var(--ring, var(--blue)); outline-offset: 2px }
+  .pager label:hover, .choices label:hover { background: var(--accent, #eef0f3) }
+  .pager label { padding-inline: 8px; min-width: 44px; justify-content: center }
+  .pager { display: grid; margin: 3px 0 5px }
+  .pager > div { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 5px; grid-area: 1/1; visibility: hidden }
+  .pager label:first-child { justify-self: start }
+  .pager label:last-child { justify-self: end }
+  .pager p { text-align: center; font-size: 12px; color: var(--hint); line-height: 1.35 }
+  .pages { display: grid; grid-template-columns: minmax(0, 1fr); isolation: isolate }
+  .page { grid-area: 1/1; visibility: hidden; display: flex; flex-direction: column; min-width: 0;
+    --pad: clamp(16px, 4.5vw, 48px); font: 14px/1.4 var(--sans); -webkit-font-smoothing: antialiased;
+    border-radius: var(--curve); color-scheme: light; box-shadow: inset 0 0 0 1px #00000010 }
+  main:has(#v1:checked) .one, main:has(#v2:checked) .two,
+  main:has(#v3:checked) .three, main:has(#v4:checked) .four,
+  main:has(#v5:checked) .five, main:has(#v6:checked) .six,
+  main:has(#v7:checked) .seven, main:has(#v8:checked) .eight { visibility: visible }
+  @media (min-width: 950px) {
+    .choices { grid-template-columns: repeat(8, minmax(0, 1fr)) }
+    .choices label { padding-inline: 8px; justify-content: center; gap: 6px }
+    .choices i { display: none }
+  }
+  @media (max-width: 590px) {
+    .desktop { display: none !important }
+    .mobile { display: flex }
+    .choices { gap: 4px }
+    .choices label { gap: 4px; font-size: 12px; padding: 0; justify-content: center }
+    .choices i { display: none }
+    .choices b { font-size: 11px }
+    .pager label { padding: 0 }
+    .pager { margin-block: 2px 4px }
+    .pager p { font-size: 11.5px }
+  }
+  @media (max-width: 400px) {
+    .choices label { flex-direction: column; gap: 1px; line-height: 1.25 }
+  }
+  @media (forced-colors: active) {
+    .choices label:has(:checked) { outline: 2px solid Highlight }
+  }
+
+  /* 01 · Original shell, with an illustrated document tray. */
+  .paper {
+    --bg: #f4f1ea; --paper: #faf8f3; --ink: #1c1b19; --faded: #6b665c; --hair: #d8d2c4; --rust: #c2410c;
+    background: var(--bg); color: var(--ink); font: 13px/1.45 var(--mono);
+  }
+  .prompt { padding-inline: var(--pad) }
+  .prompt header { min-height: 68px; border-bottom: 1px solid var(--hair); gap: 20px; color: var(--blue); font-size: 12px }
+  .prompt header .brand { margin-right: auto }
+  .prompt .brand { color: var(--ink); font: bold 22px var(--serif); letter-spacing: -.045em }
+  .prompt .brand .i { width: 25px; height: 25px; color: var(--blue); stroke-width: 2.2 }
+  .prompt-hero { display: grid; align-items: center; grid-template-columns: 57% 43%; flex: 1; padding: 24px 0 18px }
+  .prompt h1 { font: bold clamp(30px, 6.1vw, 59px)/1.16 var(--mono); color: var(--blue); letter-spacing: -.06em; white-space: nowrap }
+  .prompt h1 span { display: block }
+  .prompt h1 b { font-weight: 400; color: var(--faded); font-size: .67em; vertical-align: .12em; margin-right: .34em }
+  .prompt h1::after { content: ""; background: var(--rust); width: .45em; height: .81em; display: inline-block; vertical-align: -.07em; margin-left: .12em }
+  .prompt-hero .art { max-width: 340px; justify-self: end }
+  .prompt-drop { position: relative; border: 1px dashed #938c7d; border-radius: 4px; background: var(--paper);
+    padding: 23px 12px 19px; justify-content: center; gap: 17px }
+  .prompt-drop .caps { position: absolute; top: 0; left: 14px; transform: translateY(-53%); background: var(--bg); padding-inline: 7px; color: var(--faded) }
+  .prompt-drop .action { border-radius: 3px; background: var(--blue); color: var(--paper) }
+  .prompt-drop .paste { color: var(--blue); border-left: 1px solid var(--hair); padding-left: 18px }
+  .prompt-index { flex-wrap: wrap; margin: 28px 0 14px; gap: 10px }
+  .prompt-index h2 { font: 600 23px var(--serif); letter-spacing: -.035em }
+  .prompt .finder { border: 1px solid #bdb7ab; border-radius: 4px; background: var(--paper); color: var(--faded); font-size: 12px; min-width: 51% }
+  .prompt-nav { gap: clamp(12px, 3.5vw, 38px); border-bottom: 1px solid var(--hair); font-size: 12px; color: var(--faded) }
+  .prompt-nav > * { padding: 8px 0 10px }
+  .prompt-nav b { color: var(--blue); border-bottom: 2px solid; margin-bottom: -1px }
+  .prompt-list { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0 26px }
+  .prompt-list > div { display: grid; gap: 4px 11px; grid-template-columns: auto 1fr auto; align-items: center;
+    padding: 15px 0; border-bottom: 1px solid var(--hair); color: var(--blue) }
+  .prompt-list > div > .i:first-child { grid-row: span 2; width: 23px; height: 23px }
+  .prompt-list strong { font: 600 17px var(--serif); letter-spacing: -.02em; color: var(--ink) }
+  .prompt-list small { color: var(--faded); font-size: 11px; grid-column: 2/4 }
+  .prompt footer { padding: 22px 0; font-size: 11px; color: var(--faded) }
+  .prompt footer .dot { color: var(--blue) }
+  @media (max-width: 590px) {
+    .prompt header { min-height: 56px; gap: 12px; font-size: 11px }
+    .prompt .brand { font-size: 18px; gap: 4px }
+    .prompt .brand .i { width: 20px }
+    .prompt-hero { grid-template-columns: 65% 35%; padding: 26px 0 30px }
+    .prompt h1 { font-size: 7.1vw; line-height: 1.26 }
+    .prompt-hero .art { width: 106%; margin-right: -3% }
+    .prompt-drop { font-size: 12px; flex-wrap: wrap; padding: 15px 8px 13px; gap: 6px 13px }
+    .prompt-drop .action { padding: 0 12px }
+    .prompt-drop .paste { padding-left: 0; border: 0 }
+    .prompt-drop .drop-hint { order: 1; width: 100%; text-align: center; color: var(--faded); font-size: 11px }
+    .prompt-index { margin: 22px 0 6px }
+    .prompt-index h2 { font-size: 20px }
+    .prompt .finder { width: 100% }
+    .prompt-nav { font-size: 11px; justify-content: space-between; gap: 6px }
+    .prompt-list { grid-template-columns: minmax(0,1fr) }
+    .prompt-list > div { padding: 10px 0; gap: 2px 12px }
+    .prompt footer { padding: 17px 0 }
+  }
+
+  /* 02 · A desktop tool shelf that folds down to a single mobile pane. */
+  .studio { --mint: #82ebbe; --sub: #a4acb7; --rule: #2d333b; display: grid; grid-template-columns: 25% minmax(0,1fr);
+    background: #111418; color: #f5f7f8; font: 13px/1.45 var(--sans) }
+  .studio aside { background: #191d22; border-radius: var(--curve) 0 0 var(--curve); border-right: 1px solid var(--rule);
+    padding: 0 12px 20px; display: flex; flex-direction: column; color: #c2c8ce }
+  .studio .brand { padding: 20px 4px 25px; font-weight: 650; font-size: clamp(14px, 2.15vw, 19px); letter-spacing: -.04em; color: white }
+  .studio .brand svg { width: 24px; height: 26px; color: var(--mint); flex: none }
+  .studio aside > .row { min-height: 44px; gap: 11px; padding: 0 10px; border-radius: 8px }
+  .studio aside .current { background: #223e35; color: var(--mint); font-weight: 600 }
+  .studio aside .caps { padding: 26px 10px 7px; color: var(--sub); font: 600 10px var(--sans); letter-spacing: .13em }
+  .studio .offline { margin-top: auto; border-top: 1px solid var(--rule); padding-top: 12px }
+  .studio-content { display: flex; flex-direction: column; padding: 18px clamp(17px, 3.6vw, 38px) 22px }
+  .studio .finder { border-radius: 9px; background: #1a1f25; color: var(--sub); border: 1px solid var(--rule) }
+  .studio h1 { margin-top: 30px; font-size: 30px; font-weight: 600; letter-spacing: -.045em }
+  .studio p { color: var(--sub) }
+  .studio-drop { display: flex; flex-direction: column; justify-content: center; align-items: center; flex: 1;
+    margin: 19px 0 28px; padding: 23px 8px; border-radius: 14px; border: 1px dashed #496a61;
+    background: radial-gradient(ellipse at top, #1b3a32, transparent 78%), radial-gradient(#ffffff16 .8px, transparent 1px) 0 0 / 12px 12px, #141c1c }
+  .studio-drop .art { width: 82px }
+  .studio-drop strong { margin-top: 10px; font-size: 18px; letter-spacing: -.035em }
+  .studio-drop p { font-size: 12px; margin: 3px 0 17px }
+  .studio .action { border-radius: 8px; background: var(--mint); color: #0d2a21; font-size: 13px }
+  .studio .paste { background: #232b2d; color: #f0f3f2; border: 1px solid #354141 }
+  .studio h2 { font-size: 17px; font-weight: 600; letter-spacing: -.03em }
+  .studio .all { color: var(--mint); font-size: 12px }
+  .studio-grid { margin-top: 14px; display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0,1fr)) }
+  .studio-grid > div { background: #1b1f25; border: 1px solid var(--rule); padding: 14px; border-radius: 12px }
+  .studio-grid .i:first-child { width: 34px; height: 34px; padding: 7px; color: var(--t);
+    background: color-mix(in srgb, var(--t) 13%, transparent); border-radius: 9px }
+  .studio-grid strong { display: block; font-size: 14px; letter-spacing: -.02em; margin: 11px 0 2px }
+  .studio-grid p { font-size: 12px }
+  .studio-grid .i:last-child { width: 15px; color: #9099a6 }
+  @media (max-width: 625px) {
+    .studio { display: flex }
+    .studio aside { flex-direction: row; align-items: center; padding: 0 16px; border: 0; border-bottom: 1px solid var(--rule); border-radius: var(--curve) var(--curve) 0 0 }
+    .studio aside > :not(.brand, .offline, .mobile) { display: none }
+    .studio aside .mobile { display: flex }
+    .studio .brand { padding: 16px 0; font-size: 16px }
+    .studio .offline { margin: 0 14px 0 auto; padding: 0; border: 0; font-size: 12px }
+    .studio-content { padding: 16px; flex: 1 }
+    .studio h1 { font-size: 25px; margin-top: 19px }
+    .studio-drop { padding: 16px 8px; margin: 16px 0 20px }
+    .studio-drop .art { width: 60px }
+    .studio .action { padding: 0 12px }
+    .studio-grid { gap: 8px; margin-top: 10px }
+    .studio-grid > div { padding: 11px }
+    .studio-grid strong { font-size: 13px; margin-top: 7px }
+    .studio-grid p { font-size: 11.5px }
+  }
+
+  /* 03 · A bright, illustrated workbench with oversized tactile shortcuts. */
+  .pop { --black: #241a33; background: #fff9ed; color: var(--black); font-family: "Avenir Next", var(--sans); padding: 0 var(--pad) 25px }
+  .pop header { min-height: 72px; gap: 26px; font-size: 13px; font-weight: 650 }
+  .pop .brand { font-weight: 850; font-size: 21px; letter-spacing: -.03em }
+  .pop .brand svg { width: 32px; height: 32px }
+  .pop .splash { display: grid; grid-template-columns: 59% 41%; align-items: center; padding-block: 12px 15px; flex: 1 }
+  .pop h1 { font: 900 clamp(34px, 6.45vw, 66px)/1.03 "Avenir Next", "Arial Black", var(--sans); letter-spacing: -.03em }
+  .pop h1 em { font-family: Georgia, serif; font-weight: bold; color: #b02a5c; letter-spacing: -.04em }
+  .pop .splash p { margin-top: 18px; font-size: 14px; font-weight: 500 }
+  .pop .art { max-width: 308px; justify-self: center }
+  .pop .finder, .pop-cards > div, .pop .action { border: 2px solid var(--black); box-shadow: 3px 4px 0 var(--black) }
+  .pop .finder { background: white; color: #655b70; border-radius: 40px; padding: 7px 10px 7px 18px; font-size: 15px; font-weight: 500 }
+  .pop .finder .i:first-child { width: 22px; height: 22px; stroke-width: 2; color: var(--black) }
+  .pop .finder .i:last-child { background: var(--black); color: white; padding: 8px; width: 35px; height: 35px; border-radius: 50% }
+  .pop-cards { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); margin: 24px 3px 26px 0; gap: 15px }
+  .pop-cards > div { border-radius: 15px; background: var(--tile); min-height: 108px; padding: 16px; display: flex; align-items: center; gap: 14px }
+  .pop-cards .art { width: 26%; max-width: 78px }
+  .pop-cards strong { display: block; font-size: clamp(16px, 2.65vw, 24px); font-weight: 800; letter-spacing: -.025em; line-height: 1.12 }
+  .pop-cards p { font-size: 12px; margin-top: 5px; line-height: 1.3 }
+  .pop-drop { border: 2px dashed #8a8094; border-radius: 15px; padding: 18px 10px; justify-content: center; gap: 22px; font-weight: 600 }
+  .pop .action { background: #ffda59; border-radius: 30px }
+  .pop .paste { text-decoration: underline; text-underline-offset: 4px }
+  @media (max-width: 590px) {
+    .pop header { min-height: 58px; gap: 14px; font-size: 12px }
+    .pop .brand { font-size: 18px; gap: 5px }
+    .pop .brand svg { width: 27px }
+    .pop .splash { padding: 20px 0; grid-template-columns: 60% 40% }
+    .pop h1 { font-size: 6.8vw; line-height: 1.05 }
+    .pop .splash p { font-size: 12px; margin: 10px 0 0 }
+    .pop .finder { font-size: 13px; padding: 6px 8px 6px 13px; gap: 7px }
+    .pop-cards { gap: 11px; margin-block: 20px }
+    .pop-cards > div { flex-direction: column; padding: 13px 10px; gap: 7px; text-align: center; border-radius: 12px }
+    .pop-cards .art { width: 58px }
+    .pop-cards strong { font-size: 15px }
+    .pop-cards p { font-size: 11.5px; margin-top: 4px }
+    .pop-drop { flex-wrap: wrap; font-size: 12px; gap: 6px 15px; padding: 13px 5px }
+    .pop-drop > :first-child { width: 100%; text-align: center }
+  }
+
+  /* 04 · A form preparation workflow is the home screen. */
+  .kit { --navy: #172e5a; --royal: #234fc4; --sub: #576986; --rule: #d9e0ef;
+    background: #f2f5fb; color: var(--navy); padding-bottom: 22px; font-family: "Segoe UI", var(--sans) }
+  .kit header { background: var(--navy); color: white; border-radius: var(--curve) var(--curve) 0 0;
+    display: grid; grid-template-columns: auto 1fr auto; gap: 20px; padding: 13px var(--pad); align-items: center }
+  .kit .brand { font-size: 18px; font-weight: 650; letter-spacing: -.04em }
+  .kit .brand .i { color: #c9dfff; width: 25px; height: 25px }
+  .kit .finder { background: #ffffff14; border: 1px solid #ffffff2d; font-size: 13px; color: #e1eaff; min-height: 42px; border-radius: 7px }
+  .kit header > :last-child { font-size: 12px }
+  .kit-body { flex: 1; display: flex; flex-direction: column; padding-inline: var(--pad) }
+  .kit-tabs { gap: 26px; border-bottom: 1px solid var(--rule); color: var(--sub); font-size: 13px }
+  .kit-tabs > * { padding: 14px 0 }
+  .kit-tabs b { color: var(--royal); border-bottom: 3px solid; margin-bottom: -1px }
+  .kit h1 { font-size: 29px; line-height: 1.15; letter-spacing: -.04em; margin: 26px 0 6px }
+  .kit p { color: var(--sub); font-size: 13px }
+  .kit-box { flex: 1; background: white; margin: 18px 0 22px; border: 1px solid var(--rule); border-radius: 12px;
+    box-shadow: 0 3px 8px #27386108; display: flex; flex-direction: column }
+  .kit-steps { display: flex; align-items: center; padding: 15px 20px; border-bottom: 1px solid var(--rule);
+    font-size: 12px; font-weight: 600; color: var(--sub); gap: 9px }
+  .kit-steps i { width: 23px; height: 23px; border-radius: 50%; background: #edf1f8; text-align: center; font: 600 12px/23px var(--sans) }
+  .kit-steps .active { color: var(--royal) }
+  .kit-steps .active i, .kit .action { color: white; background: var(--royal) }
+  .kit-steps > span:not(.row) { flex: 1; border-top: 1px solid var(--rule) }
+  .kit-work { display: grid; grid-template-columns: 34% 1fr; gap: 4%; padding: 22px; align-items: center; flex: 1 }
+  .kit-work > .art { max-width: 196px; justify-self: center }
+  .kit h2 { font-size: 20px; letter-spacing: -.035em }
+  .kit-settings { margin: 14px 0; gap: 10px }
+  .kit-settings > div { width: 45%; color: var(--sub); font-size: 12px }
+  .kit-settings > div:first-child { width: 55% }
+  .kit-settings .row { border: 1px solid #bdc9e0; border-radius: 6px; padding: 9px 10px; margin-top: 4px;
+    justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--navy) }
+  .kit-drop { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px dashed #85a4e7; background: #f3f7ff; border-radius: 8px }
+  .kit-drop p { font-size: 12px }
+  .kit .action { border-radius: 6px; font-size: 13px; padding: 0 14px }
+  .kit .paste { color: var(--royal); font-weight: 600 }
+  .kit .trust { justify-content: center; color: var(--sub); border-top: 1px solid var(--rule); padding: 12px 6px; font-size: 12px }
+  .kit-shortcuts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-top: 12px }
+  .kit-shortcuts > div { border: 1px solid var(--rule); border-radius: 9px; background: white; padding: 14px }
+  .kit-shortcuts .i { color: var(--royal); width: 23px; height: 23px; margin-bottom: 10px }
+  .kit-shortcuts p { font-size: 12px; margin-top: 3px }
+  @media (max-width: 610px) {
+    .kit header { grid-template-columns: 1fr auto; padding-block: 10px; gap: 10px }
+    .kit .finder { grid-column: 1/-1; grid-row: 2; min-height: 40px }
+    .kit-tabs { font-size: 12px; justify-content: space-between; gap: 8px }
+    .kit-tabs > * { padding: 11px 0 }
+    .kit h1 { font-size: 23px; margin-top: 18px }
+    .kit h2 { font-size: 17px }
+    .kit p { font-size: 12px }
+    .kit-box { margin: 14px 0 18px }
+    .kit-steps { padding: 12px; gap: 6px; font-size: 11px }
+    .kit-steps i { width: 18px; height: 18px; font-size: 11px; line-height: 18px }
+    .kit-steps .row { gap: 4px }
+    .kit-work { grid-template-columns: 27% 1fr; padding: 12px; gap: 10px }
+    .kit-work > div { display: contents }
+    .kit-settings, .kit-drop { grid-column: 1/-1; margin: 0; font-size: 12px }
+    .kit-settings .row { font-size: 12px; padding: 7px 9px }
+    .kit-drop { padding: 10px; gap: 10px }
+    .kit .action { padding: 0 11px; gap: 6px }
+    .kit .trust { font-size: 11px; padding-block: 10px }
+    .kit-shortcuts { grid-template-columns: 1fr; gap: 6px; margin-top: 8px }
+    .kit-shortcuts > div { display: flex; align-items: center; gap: 12px; padding: 6px 12px; font-size: 13px }
+    .kit-shortcuts .i, .kit-shortcuts p { margin: 0 }
+  }
+
+  /* 05 · A typeset reference sheet with an inbox and a subject index. */
+  .index { padding: 0 var(--pad) 20px; background: var(--paper) }
+  .index header { color: var(--faded); font-size: 12px; gap: 18px; border-bottom: 1px solid var(--ink); min-height: 52px }
+  .index header strong { color: var(--blue); font-weight: 500 }
+  .index header i { display: inline-block; background: var(--rust); width: 7px; height: 13px; vertical-align: -2px; margin-left: 6px }
+  .index-title { display: flex; text-align: center; flex-direction: column; align-items: center; padding: 17px 0 20px; border-bottom: 4px double var(--ink) }
+  .index h1 { font: bold clamp(42px, 8vw, 78px)/1.08 var(--serif); letter-spacing: -.035em; word-spacing: .08em }
+  .index-title p { margin-top: 7px; font-size: 12px; color: var(--rust) }
+  .index .finder { margin-top: 18px; background: var(--blue); color: var(--paper); border-radius: 2px; font-size: 13px; padding-inline: 16px }
+  .index .finder .i { width: 20px; stroke-width: 2.4 }
+  .index-grid { display: grid; grid-template-columns: minmax(0,1fr) 32%; gap: 26px; flex: 1; align-items: center; margin: 22px 0 }
+  .index h2 { font: italic 23px/1.25 var(--serif); letter-spacing: -.025em; display: flex; align-items: center; gap: 10px }
+  .index h2::after { content: ""; flex: 1; border-top: 1px solid var(--hair) }
+  .index-list > div { display: flex; align-items: baseline; gap: 9px; padding: 15px 0 0 }
+  .index-list small { color: var(--rust); font-size: 11px }
+  .index-list strong { font: 600 17px var(--serif); letter-spacing: -.02em }
+  .index-list .leader { flex: 1; height: 1px; border-bottom: 2px dotted #bdb4a2 }
+  .index-list .value { color: var(--blue); font-size: 12px }
+  .index-list p { margin-left: 24px; font-size: 11px; color: var(--faded) }
+  .index-inbox { margin-top: 18px; padding: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #efe8d8; border: 1px solid #c5b699; border-radius: 0 5px 5px 5px; position: relative; gap: 9px }
+  .index-inbox .caps { position: absolute; top: -21px; left: -1px; border: 1px solid #c5b699; border-bottom: 0;
+    background: inherit; border-radius: 5px 8px 0 0; padding: 4px 17px 0 12px; color: var(--rust); height: 22px }
+  .index-inbox .art { width: 95px }
+  .index-inbox .action { border-radius: 2px; background: var(--ink); color: var(--paper); width: 100%; font-size: 12px }
+  .index-inbox .paste { color: var(--blue); font-size: 12px; margin-top: 4px }
+  .index-inbox > strong { font: bold 17px var(--serif) }
+  .index-cats { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 12px }
+  .index-cats > div { padding: 12px; font-size: 12px; display: flex; align-items: center; justify-content: space-between }
+  .index-cats > div:nth-child(-n+3) { border-bottom: 1px solid var(--hair) }
+  .index-cats > div:not(:nth-child(3n)) { border-right: 1px solid var(--hair) }
+  .index-cats small { color: var(--rust); font-size: 11px }
+  .index footer { font-size: 11px; color: var(--faded); margin-top: 15px }
+  @media (max-width: 626px) {
+    .index header { gap: 12px; font-size: 11px; min-height: 46px }
+    .index-title { padding: 16px 0 }
+    .index h1 { font-size: 10.8vw }
+    .index-title p { font-size: 11px }
+    .index .finder { margin-top: 14px; padding-inline: 10px; font-size: 12px }
+    .index-grid { grid-template-columns: 1fr; gap: 20px; margin: 14px 0 20px }
+    .index-list > div { gap: 7px; padding-top: 11px }
+    .index-list .desktop, .index-inbox .desktop { display: none }
+    .index-list strong { font-size: 16px }
+    .index h2 { font-size: 21px }
+    .index-inbox { grid-row: 1; flex-direction: row; flex-wrap: wrap; padding: 13px 9px; gap: 6px 13px }
+    .index-inbox .action { width: auto; padding-inline: 13px }
+    .index-inbox .paste { margin: 0 }
+    .index-inbox > strong { font-size: 15px; width: 100%; text-align: center }
+    .index-cats { grid-template-columns: repeat(2,minmax(0,1fr)) }
+    .index-cats > div { font-size: 11.5px; padding: 9px 10px }
+    .index-cats > div:nth-child(4) { border-bottom: 1px solid var(--hair) }
+    .index-cats > div:nth-child(even) { border-right: 0 }
+    .index-cats > div:nth-child(odd) { border-right: 1px solid var(--hair) }
+  }
+
+  /* 06 · Search as the main interaction, framed by a drawn night sky. */
+  .orbit { --dim: #b6b4d1; color: #f6f4ff; position: relative; isolation: isolate;
+    background: radial-gradient(ellipse 69% 40% at 50% 37%, #5932ae 0%, #342365 43%, transparent 100%), #100f21;
+    padding: 0 var(--pad) 26px; font-family: "Avenir Next", var(--sans) }
+  .orbit-sky { position: absolute; z-index: -1; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none }
+  .orbit-sky .art { position: absolute; top: 40px }
+  .orbit header { min-height: 68px; font-size: 13px; gap: 22px }
+  .orbit .brand { font-size: 19px; font-weight: 650; letter-spacing: -.045em }
+  .orbit .brand .i { width: 31px; height: 31px; color: #c7b7ff }
+  .orbit-copy { display: flex; flex-direction: column; flex: 1; align-items: center; justify-content: center; margin: 36px 0 28px; text-align: center }
+  .orbit h1 { font-size: clamp(32px, 5.7vw, 56px); font-weight: 550; line-height: 1.15; letter-spacing: -.055em }
+  .orbit-copy p { margin-top: 11px; font-size: 15px; color: #ddd7fb }
+  .command { width: min(100%, 545px); align-self: center; background: #171629ef;
+    border: 1px solid #a795dc91; border-radius: 17px; box-shadow: 0 0 0 5px #b7a2ff10, 0 0 55px #b68eff19, 0 22px 52px #09051f73; padding: 8px }
+  .orbit .finder { min-height: 54px; border-bottom: 1px solid #38334d; gap: 14px; color: var(--dim); padding: 0 12px 7px; font-size: 16px }
+  .orbit .finder .i { width: 22px; height: 22px; color: #d3c6ff }
+  .command .caps { margin: 18px 12px 9px; font: 600 10px var(--sans); letter-spacing: .14em; color: var(--dim) }
+  .command-line { min-height: 50px; gap: 13px; padding: 9px 12px; font-size: 14px; font-weight: 500; border-radius: 10px }
+  .command-line.selected { background: #393259; color: white }
+  .command-line .i:first-child { width: 30px; height: 30px; color: #dacfff; border-radius: 8px; padding: 5px; background: #b8a0ff19 }
+  .command-line .i:last-child { width: 15px; color: var(--dim) }
+  .command-line small { font-size: 12px; font-weight: 400; color: #c7c1df; margin-left: auto }
+  .command-line.selected small { color: #ebe7ff }
+  .command-foot { margin-top: 7px; color: var(--dim); font-size: 12px; padding: 13px 12px 6px; border-top: 1px solid #38334d }
+  .command-foot > :last-child { color: #d3c6ff }
+  .orbit-drop { width: min(100%, 545px); align-self: center; display: flex; align-items: center; justify-content: center;
+    gap: 17px; margin-top: 24px; font-size: 13px; color: var(--dim); border: 1px dashed #514d6d; border-radius: 14px; padding: 16px 8px }
+  .orbit .action { color: #231744; background: #e1d7ff; border-radius: 40px }
+  .orbit .paste { color: #e2d9ff }
+  .orbit footer { color: var(--dim); font-size: 12px; margin-top: 26px; justify-content: center }
+  @media (max-width: 590px) {
+    .orbit header { min-height: 60px; gap: 15px; font-size: 12px }
+    .orbit .brand { font-size: 17px; gap: 4px }
+    .orbit .brand .i { width: 26px; height: 26px }
+    .orbit-sky .art { width: 116%; left: -8%; top: 58px }
+    .orbit-copy { margin: 28px 0 }
+    .orbit h1 { font-size: 7.4vw }
+    .orbit-copy p { margin-top: 8px; font-size: 13px }
+    .orbit .finder { font-size: 14px; gap: 8px; padding-inline: 8px }
+    .command .caps { margin: 14px 8px 8px }
+    .command-line { padding: 9px 8px; display: grid; grid-template-columns: auto 1fr auto; gap: 1px 10px; font-size: 14px }
+    .command-line .i { grid-row: 1/3 }
+    .command-line .i:last-child { grid-column: 3 }
+    .command-line small { margin: 0; font-size: 12px }
+    .command-foot { padding-inline: 8px }
+    .orbit-drop { flex-wrap: wrap; padding: 13px; gap: 9px 21px }
+    .orbit-drop > :first-child { width: 100%; text-align: center }
+    .orbit footer { margin-top: 22px }
+  }
+
+  /* 07 · Typographic poster, with the task index set like a timetable. */
+  .swiss { --red: #ff502e; --ink: #151515; color: var(--ink); background: #fff; padding-inline: var(--pad);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; border: 1px solid #ddd; box-shadow: none }
+  .swiss header { min-height: 64px; gap: 22px; border-bottom: 2px solid; font-size: 13px; font-weight: 600; letter-spacing: -.015em }
+  .swiss-mark { width: 32px; height: 32px }
+  .swiss-poster { display: grid; grid-template-columns: 60% 40%; flex: 1; padding: 18px 0 }
+  .swiss-title { display: flex; flex-direction: column; justify-content: space-between; padding: 3px 0 }
+  .swiss h1 { font-size: clamp(54px, 9.8vw, 101px); line-height: .92; letter-spacing: -.045em; font-weight: 750; margin-left: -.045em }
+  .swiss h1 span { color: var(--red) }
+  .swiss-title p { margin-top: 27px; font-size: clamp(15px, 2.5vw, 23px); font-weight: 600; letter-spacing: -.02em }
+  .swiss-drop { background: var(--red); padding: 18px; display: flex; flex-direction: column; justify-content: space-between; color: #120e0c }
+  .swiss-drop svg { width: 70px; height: 70px; align-self: flex-end; margin-bottom: 18px }
+  .swiss-drop strong { font-size: clamp(22px, 4.3vw, 38px); letter-spacing: -.035em; line-height: 1.1 }
+  .swiss-drop p { font-size: 14px; letter-spacing: -.025em; font-weight: 550; margin-top: 4px }
+  .swiss .finder { padding: 0; border-block: 2px solid; min-height: 56px; font-size: 18px; letter-spacing: -.03em; font-weight: 500 }
+  .swiss .finder .i { width: 22px; height: 22px; stroke-width: 2.1 }
+  .swiss .finder kbd { border-color: currentColor; border-radius: 0 }
+  .swiss-nav { font-size: 13px; font-weight: 550; gap: 23px; padding: 15px 0; border-bottom: 1px solid }
+  .swiss-nav b { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; text-decoration-color: var(--red) }
+  .swiss-list > div { display: grid; align-items: center; grid-template-columns: 8% 45% 1fr auto; min-height: 69px; border-bottom: 1px solid }
+  .swiss-list b { font: 12px var(--mono) }
+  .swiss-list strong { font-size: clamp(20px, 3.35vw, 30px); letter-spacing: -.035em; line-height: 1.1 }
+  .swiss-list .i { width: 28px; height: 28px; stroke-width: 2.2 }
+  .swiss-list p { font-size: 13px }
+  .swiss footer { font-size: 12px; min-height: 56px; font-weight: 550 }
+  .swiss footer .dot { color: var(--red); width: 10px; height: 10px }
+  @media (max-width: 590px) {
+    .swiss header { min-height: 53px; gap: 12px; font-size: 12px }
+    .swiss-mark { width: 27px; height: 27px }
+    .swiss-poster { grid-template-columns: 1fr; padding: 16px 0; gap: 16px }
+    .swiss-title { flex-direction: row; align-items: flex-end; gap: 20px }
+    .swiss h1 { font-size: 13.4vw }
+    .swiss-title p { margin: 0; font-size: 3.45vw; line-height: 1.22 }
+    .swiss-title p span { display: block; white-space: nowrap }
+    .swiss-drop { flex-direction: row-reverse; align-items: center; padding: 13px 16px }
+    .swiss-drop svg { margin: 0; align-self: center; width: 50px; height: 50px }
+    .swiss-drop strong { font-size: 26px }
+    .swiss-drop p { font-size: 13px }
+    .swiss .finder { min-height: 47px; font-size: 16px }
+    .swiss-nav { gap: 12px; font-size: 12px; padding: 13px 0 }
+    .swiss-list > div { grid-template-columns: 10% 1fr auto; padding: 12px 0; gap: 3px 0; min-height: 0 }
+    .swiss-list b { font-size: 11px }
+    .swiss-list .i { grid-column: 3; grid-row: 1/3; width: 25px; height: 25px }
+    .swiss-list p { grid-column: 2; font-size: 12px }
+    .swiss footer { min-height: 48px }
+  }
+
+  /* 08 · Landscape with a floating row of task illustrations. */
+  .summit { --forest: #174e43; --sub: #4c675e; --rule: #d7ded2; color: #163e35; background: #f5f6ee;
+    font-family: "Trebuchet MS", var(--sans); padding-bottom: 20px }
+  .landscape { background: linear-gradient(#d0e7e3 0%, #fbefd0 78%); border-radius: var(--curve) var(--curve) 0 0;
+    display: flex; flex: 1; flex-direction: column; align-items: center; position: relative; isolation: isolate }
+  .landscape header { padding: 0 var(--pad); min-height: 68px; width: 100%; gap: 24px; font-weight: 550; font-size: 13px }
+  .landscape .brand { font: bold 21px Georgia, serif; letter-spacing: -.035em }
+  .landscape .brand svg { width: 33px; height: 30px }
+  .landscape h1 { font: 500 clamp(30px, 5.2vw, 52px)/1.15 Georgia, serif; letter-spacing: -.035em; margin: 25px 0 17px; text-align: center }
+  .landscape .finder { width: min(76%, 496px); background: #fffefa; border: 1px solid #23443330; border-radius: 30px; color: var(--sub);
+    padding-inline: 18px 8px; min-height: 54px; box-shadow: 0 5px 15px #274d4115; font-size: 15px }
+  .landscape .finder .i:last-child { background: var(--forest); color: white; width: 38px; height: 38px; padding: 9px; border-radius: 50% }
+  .landscape > .art { height: clamp(175px, 30vw, 268px); margin-top: auto; --sun: clamp(23px, 5vw, 44px);
+    background: radial-gradient(circle at 52.1% 38.3%, #f7bd62 calc(var(--sun) - .5px), #ffe1a070 var(--sun) calc(var(--sun) * 1.36), transparent calc(var(--sun) * 1.36 + .5px)) }
+  .summit-dock { margin: -47px var(--pad) 0; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); position: relative;
+    padding: 24px 0; border-radius: 20px; background: #fffefa; box-shadow: 0 5px 25px #173f3410, 0 0 0 1px #173f3410 }
+  .summit-dock > div { text-align: center; padding: 0 8px }
+  .summit-dock > div + div { border-left: 1px solid #e2e6da }
+  .summit-dock .art { width: 66px; margin: 0 auto 12px }
+  .summit-dock strong { font: bold clamp(15px, 2.25vw, 21px) Georgia, serif; letter-spacing: -.03em }
+  .summit-dock p { color: var(--sub); font-size: 12px; margin-top: 6px }
+  .summit-drop { margin: 23px var(--pad) 0; padding: 24px; gap: 16px; border: 1px dashed #93a795; border-radius: 18px; background: #ebf1e6 }
+  .summit-drop strong { font: 500 21px Georgia, serif; letter-spacing: -.035em }
+  .summit-drop p { font-size: 12px; color: var(--sub); margin-top: 4px }
+  .summit-drop .action { background: var(--forest); color: white; font-size: 13px; border-radius: 32px; margin-left: auto }
+  .summit-drop .paste { text-decoration: underline; text-underline-offset: 4px; font-size: 13px; white-space: nowrap }
+  .summit footer { margin: 22px var(--pad) 0; color: var(--sub); justify-content: center; font-size: 13px }
+  @media (max-width: 610px) {
+    .landscape header { min-height: 58px; gap: 12px; font-size: 12px }
+    .landscape .brand { font-size: 17px; gap: 4px }
+    .landscape .brand svg { width: 26px }
+    .landscape h1 { font-size: 7.25vw; margin: 17px 0 14px }
+    .landscape .finder { min-height: 47px; padding-inline: 13px 6px; width: calc(100% - 2 * var(--pad)); font-size: 13px }
+    .landscape .finder .i:last-child { width: 34px; height: 34px }
+    .landscape > .art { height: 148px }
+    .summit-dock { grid-template-columns: 1fr 1fr; padding: 0; border-radius: 16px; margin-top: -32px }
+    .summit-dock > div { padding: 15px 7px }
+    .summit-dock > div:nth-child(3) { border: 0 }
+    .summit-dock > div:nth-child(-n+2) { border-bottom: 1px solid #e2e6da }
+    .summit-dock .art { width: 48px; margin-bottom: 7px }
+    .summit-dock strong { font-size: 14px }
+    .summit-dock p { font-size: 11.5px; margin-top: 3px }
+    .summit-drop { flex-wrap: wrap; justify-content: center; padding: 14px 8px; gap: 12px 19px; margin-top: 18px }
+    .summit-drop > div { width: 100%; text-align: center }
+    .summit-drop strong { font-size: 18px }
+    .summit-drop .action { margin-left: 0 }
+    .summit footer { margin-top: 16px; font-size: 12px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <!-- Definitions only. Every mark and illustration is drawn in this document. -->
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <defs>
+      <symbol id="next" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+      <symbol id="back" viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></symbol>
+      <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="menu" viewBox="0 0 24 24"><path d="M3 7h18M3 12h18M3 17h18"/></symbol>
+      <symbol id="terminal" viewBox="0 0 24 24"><path d="m3 5 7 7-7 7m9 0h9"/></symbol>
+      <symbol id="theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></symbol>
+      <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5.5 5.5"/></symbol>
+      <symbol id="folder" viewBox="0 0 24 24"><path d="M2 18V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></symbol>
+      <symbol id="offline" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
+      <symbol id="paste" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="5" rx="1.5"/><path d="M8 4H6a2 2 0 0 0-2 2v14c0 1 .8 2 2 2h12c1.2 0 2-1 2-2V6a2 2 0 0 0-2-2h-2M8 12h8m-8 4h5"/></symbol>
+      <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+      <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3 5v6c0 6 5 9 9 11 4-2 9-5 9-11V5ZM8 12l3 3 5-6"/></symbol>
+      <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="2" width="18" height="20" rx="3"/><circle cx="12" cy="9" r="3.2"/><path d="M6.5 18a5.6 4 0 0 1 11 0"/></symbol>
+      <symbol id="image" viewBox="0 0 24 24"><rect x="2.5" y="3" width="19" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-5 3 3 5-6 5 6"/></symbol>
+      <symbol id="doc" viewBox="0 0 24 24"><path d="M5 2h9l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V3ZM14 2v6h6M8 12h8m-8 4h5"/></symbol>
+      <symbol id="merge" viewBox="0 0 24 24"><rect x="8" y="2" width="13" height="16" rx="2"/><path d="M8 6H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2m-2.5-11v6m-3-3h6"/></symbol>
+      <symbol id="ocr" viewBox="0 0 24 24"><path d="M3 8V5c0-1 1-2 2-2h3m8 0h3c1 0 2 1 2 2v3M3 16v3c0 1 1 2 2 2h3m8 0h3c1 0 2-1 2-2v-3M8 16l4-9 4 9m-7-2h6"/></symbol>
+      <symbol id="zip" viewBox="0 0 24 24"><path d="M3 4h18v5H3zM5 9v12h14V9m-9 4h4"/></symbol>
+      <symbol id="type" viewBox="0 0 24 24"><path d="M4 8V4h16v4m-8-4v16m-4 0h8"/></symbol>
+      <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+      <symbol id="qr" viewBox="0 0 24 24"><path d="M3 3h6v6H3zm12 0h6v6h-6zM3 15h6v6H3zm11 0h3v3h4m0-4v1m-7 6h2m4 0h1"/></symbol>
+      <symbol id="squares" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM3 9h18M3 15h18M10 9v12"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+      <symbol id="list" viewBox="0 0 24 24"><path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/></symbol>
+      <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3.1 6.4 7 .9-5.1 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5.1-5 7-.9Z"/></symbol>
+    </defs>
+  </svg>
+  <fieldset aria-describedby="help">
+    <legend class="sr">Estudely Tools homepage design</legend>
+    <p id="help" class="sr">Select a design or use the left and right arrow keys. These are mockups. File and search controls are illustrative only.</p>
+    <div class="choices">
+      <label><input type="radio" name="design" id="v1" aria-label="01 Prompt" checked><b>01</b> Prompt<i style="--a:#2b4c7e;--b:#e28243"></i></label>
+      <label><input type="radio" name="design" id="v2" aria-label="02 Studio"><b>02</b> Studio<i style="--a:#181e24;--b:#75dcad"></i></label>
+      <label><input type="radio" name="design" id="v3" aria-label="03 Pop"><b>03</b> Pop<i style="--a:#ffda59;--b:#f37aab"></i></label>
+      <label><input type="radio" name="design" id="v4" aria-label="04 Form kit"><b>04</b> Form kit<i style="--a:#234fc4;--b:#a8c4f3"></i></label>
+      <label><input type="radio" name="design" id="v5" aria-label="05 Index"><b>05</b> Index<i style="--a:#aa3d11;--b:#e6dec9"></i></label>
+      <label><input type="radio" name="design" id="v6" aria-label="06 Orbit"><b>06</b> Orbit<i style="--a:#281957;--b:#ab97f9"></i></label>
+      <label><input type="radio" name="design" id="v7" aria-label="07 Swiss"><b>07</b> Swiss<i style="--a:#181818;--b:#ff4a27"></i></label>
+      <label><input type="radio" name="design" id="v8" aria-label="08 Summit"><b>08</b> Summit<i style="--a:#235750;--b:#eabc64"></i></label>
+    </div>
+    <div class="pager" aria-live="polite">
+      <div class="one">
+        <label for="v8" title="Previous design: Summit"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>Terminal type and a file-first start</p>
+        <label for="v2" title="Next design: Studio"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+      <div class="two">
+        <label for="v1" title="Previous design: Prompt"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>Dark workspace with a tool sidebar</p>
+        <label for="v3" title="Next design: Pop"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+      <div class="three">
+        <label for="v2" title="Previous design: Studio"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>Illustrated shortcuts in bright colours</p>
+        <label for="v4" title="Next design: Form kit"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+      <div class="four">
+        <label for="v3" title="Previous design: Pop"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>Guided exam application workflow</p>
+        <label for="v5" title="Next design: Index"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+      <div class="five">
+        <label for="v4" title="Previous design: Form kit"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>Warm paper and a compact directory</p>
+        <label for="v6" title="Next design: Orbit"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+      <div class="six">
+        <label for="v5" title="Previous design: Index"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>Search-first command palette</p>
+        <label for="v7" title="Next design: Swiss"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+      <div class="seven">
+        <label for="v6" title="Previous design: Orbit"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>High contrast and a numbered tool list</p>
+        <label for="v8" title="Next design: Summit"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+      <div class="eight">
+        <label for="v7" title="Previous design: Swiss"><svg class="i"><use href="#back"/></svg><span class="desktop">Previous</span></label>
+        <p>A quiet landscape with a task dock</p>
+        <label for="v1" title="Next design: Prompt"><span class="desktop">Next</span><svg class="i"><use href="#next"/></svg></label>
+      </div>
+    </div>
+  </fieldset>
+
+  <div class="pages" aria-label="Homepage mockups">
+    <article class="page one paper prompt" aria-label="01 Prompt">
+      <header class="row">
+        <div class="brand"><svg class="i"><use href="#terminal"/></svg>Estudely Tools</div>
+        <span class="desktop">About</span>
+        <span class="row"><svg class="i"><use href="#offline"/></svg>Offline copy</span>
+        <svg class="i desktop"><use href="#theme"/></svg>
+      </header>
+      <div class="prompt-hero">
+        <h1><span><b aria-hidden="true">$</b>your files.</span> <span><b aria-hidden="true">$</b>your tab.</span> <b aria-hidden="true">$</b>no accounts.</h1>
+        <svg class="art" viewBox="0 0 300 216" aria-hidden="true">
+          <defs>
+            <pattern id="dot-grid" width="9" height="9" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".78" fill="#a99e88"/></pattern>
+            <pattern id="hatching" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(31)"><path d="M0 0v4" stroke="#2b4c7e" stroke-width="1.4"/></pattern>
+          </defs>
+          <path fill="url(#dot-grid)" opacity=".65" d="M4 16h290v174H4z"/>
+          <g stroke="#2b4c7e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m53 156 92 54 122-66-86-42Z" fill="url(#hatching)" opacity=".7" stroke="none"/>
+            <path d="m38 126 117-62 92 51-115 67Z" fill="#faf8f3"/>
+            <path d="m38 126 8-66 38-20 9 9 66-34 1 58-18 71-10 38Z" fill="#bed1e3"/>
+            <path d="m45 125 7-61 32-17 8 9 62-33" fill="none"/>
+            <path d="M56 126 74 26l51 19 10 21-15 81Z" fill="#fffdf5"/>
+            <path d="m125 45-3 16 13 5M80 47l30 11M78 54l36 13M77 62l27 10M76 70l16 6" fill="none"/>
+            <path d="M96 116 119 6l69 24 18 30-23 94Z" fill="#faf8f3"/>
+            <path d="m188 30-6 22 24 8Z" fill="#bed1e3"/>
+            <path d="m128 27 40 14m-42-7 48 17m-50-9 36 13" fill="none"/>
+            <path d="m120 57 44 16-2 7-44-16Z" fill="#d55f27" stroke="#c2410c"/>
+            <path d="m118 147 42-87 76 26-39 91Z" fill="#fffdf5"/>
+            <path d="m146 114 21-43 57 20-19 42Z" fill="#e3ebef"/>
+            <circle cx="197" cy="94" r="7" fill="#e2733b" stroke="#c2410c"/>
+            <path d="m148 111 25-16 11 19 15-6 9 20-3 5-59-19Z" fill="#aec3dd"/>
+            <path d="m38 126 94 53 115-64-8 29-108 60-87-49Z" fill="#2b4c7e"/>
+            <path d="m38 126 94 53-1 25-87-49Z" fill="url(#hatching)"/>
+            <path d="m38 126 94 53-1 25-87-49Z" fill="#d9e2ea"/>
+            <path d="m49 150 73 42" stroke-dasharray="1 3"/>
+            <path d="m131 204 9-77 43-24 11 7 63-35-8 63Z" fill="#f29457"/>
+            <path d="m137 193 8-62 37-21 11 7 58-32" stroke="#ffc899" fill="none"/>
+            <path d="m167 142 42-23-2 17-42 23Z" fill="#faf8f3"/>
+            <path d="m174 146 25-14" stroke-width="1.3"/>
+            <path d="M18 72h13m-6.5-6.5v13M258 35h13m-6.5-6.5v13M273 160h10m-5-5v10M63 190h10m-5-5v10" fill="none" stroke-width="1.2"/>
+          </g>
+        </svg>
+      </div>
+      <div class="row prompt-drop">
+        <span class="caps">drop.*</span>
+        <span class="action"><svg class="i"><use href="#folder"/></svg>Select files</span>
+        <span class="drop-hint">Drop files here for tool suggestions</span>
+        <span class="row paste"><svg class="i"><use href="#paste"/></svg>Paste text</span>
+      </div>
+      <div class="row split prompt-index">
+        <h2>Tool directory</h2>
+        <div class="finder"><svg class="i"><use href="#search"/></svg>Search all tools<kbd>/</kbd></div>
+      </div>
+      <div class="row prompt-nav">
+        <b>Quick picks</b><span>PDF</span><span>Images</span><span class="desktop">Applications</span><span>Text</span><span class="row">More<svg class="i"><use href="#down"/></svg></span>
+      </div>
+      <div class="prompt-list">
+        <div><svg class="i"><use href="#photo"/></svg><strong>Application photo</strong><svg class="i"><use href="#out"/></svg><small>JPEG target: 20–50 KB</small></div>
+        <div><svg class="i"><use href="#merge"/></svg><strong>Merge PDFs</strong><svg class="i"><use href="#out"/></svg><small>Combine files in order</small></div>
+        <div><svg class="i"><use href="#ocr"/></svg><strong>Image to text</strong><svg class="i"><use href="#out"/></svg><small>OCR: English, Hindi or Gujarati</small></div>
+        <div><svg class="i"><use href="#zip"/></svg><strong>Create ZIP</strong><svg class="i"><use href="#out"/></svg><small>Bundle files in one archive</small></div>
+      </div>
+      <footer class="row"><span class="dot"></span>Processing stays in this tab.<span class="end desktop">Free to use · No sign-in</span></footer>
+    </article>
+
+    <article class="page two studio" aria-label="02 Studio">
+      <aside>
+        <div class="brand"><svg viewBox="0 0 26 26" fill="currentColor" aria-hidden="true"><path d="M7 2h18l-4 6H3zm-3 8h17l-4 6H0zm0 8h17l-4 6H0z"/></svg>Estudely Tools</div>
+        <div class="row current"><svg class="i"><use href="#grid"/></svg>Overview</div>
+        <div class="row"><svg class="i"><use href="#list"/></svg>All tools</div>
+        <div class="caps">Library</div>
+        <div class="row"><svg class="i"><use href="#doc"/></svg>PDF</div>
+        <div class="row"><svg class="i"><use href="#image"/></svg>Images</div>
+        <div class="row"><svg class="i"><use href="#photo"/></svg>Applications</div>
+        <div class="row"><svg class="i"><use href="#type"/></svg>Text</div>
+        <div class="row"><svg class="i"><use href="#folder"/></svg>Files &amp; ZIP</div>
+        <div class="row"><svg class="i"><use href="#qr"/></svg>QR codes</div>
+        <div class="row"><svg class="i"><use href="#squares"/></svg>Data &amp; tables</div>
+        <div class="offline"><span class="row"><svg class="i"><use href="#offline"/></svg>Offline copy</span></div>
+        <svg class="i mobile"><use href="#menu"/></svg>
+      </aside>
+      <div class="studio-content">
+        <div class="finder"><svg class="i"><use href="#search"/></svg>Search all tools<kbd>⌘ K</kbd></div>
+        <h1>Quick start</h1>
+        <p>your files. your tab. no accounts.</p>
+        <div class="studio-drop">
+          <svg class="art" viewBox="0 0 100 73" aria-hidden="true">
+            <defs><linearGradient id="glass" x2="0" y2="1"><stop stop-color="#66e9b7" stop-opacity=".8"/><stop offset="1" stop-color="#1b6655" stop-opacity=".96"/></linearGradient></defs>
+            <g stroke-linejoin="round" stroke-width="1.5">
+              <path d="M11 57V15q0-6 6-6h19l8 8h38q6 0 6 6v35q0 8-8 8H19q-8 0-8-9Z" stroke="#77dab5" fill="#297b65"/>
+              <rect width="48" height="48" rx="5" x="20" y="14" transform="rotate(-10 20 14)" stroke="#9ceace" fill="#93cabb"/>
+              <rect width="46" height="43" rx="4" x="38" y="4" transform="rotate(11 38 4)" stroke="#cdfceb" fill="#ddfaee"/>
+              <path d="m45 13 25 5m-26 0 19 4" stroke="#70b59d"/>
+              <path d="M9 34q-1-6 5-6h72q6 0 5 6l-4 26q-1 6-7 6H20q-6 0-7-6Z" fill="url(#glass)" stroke="#95fbd2"/>
+              <path d="M43 47h14m-7-7v14" stroke="#f0fff7" stroke-width="2.8" stroke-linecap="round"/>
+            </g>
+          </svg>
+          <strong>Drop files here</strong>
+          <p>Get matching tools on this device.</p>
+          <div class="row">
+            <span class="action"><svg class="i"><use href="#plus"/></svg>Select files</span>
+            <span class="action paste"><svg class="i"><use href="#paste"/></svg>Paste</span>
+          </div>
+        </div>
+        <div class="row split"><h2>Everyday tools</h2><span class="row all">View all<svg class="i"><use href="#next"/></svg></span></div>
+        <div class="studio-grid">
+          <div style="--t:#9fb8ff"><div class="row split"><svg class="i"><use href="#photo"/></svg><svg class="i"><use href="#out"/></svg></div><strong>Application photo</strong><p>Target 20–50 KB</p></div>
+          <div style="--t:#ff968c"><div class="row split"><svg class="i"><use href="#merge"/></svg><svg class="i"><use href="#out"/></svg></div><strong>Merge PDFs</strong><p>Combine pages in order</p></div>
+          <div style="--t:#80e2bd"><div class="row split"><svg class="i"><use href="#ocr"/></svg><svg class="i"><use href="#out"/></svg></div><strong>Image to text · OCR</strong><p>English, Hindi or Gujarati</p></div>
+          <div style="--t:#ffc379"><div class="row split"><svg class="i"><use href="#zip"/></svg><svg class="i"><use href="#out"/></svg></div><strong>Create ZIP</strong><p>Bundle multiple files</p></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="page three pop" aria-label="03 Pop">
+      <header class="row">
+        <div class="brand">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#ff875f" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 1h8l-1 9 7-6 4 7-8 4 9 3-4 8-8-6 1 10h-8l1-10-8 6-4-8 9-3-8-4 4-7 7 6Z"/></svg>
+          Estudely Tools
+        </div>
+        <span class="end row"><svg class="i"><use href="#offline"/></svg>Go offline</span>
+        <span class="row desktop">All tools<svg class="i"><use href="#down"/></svg></span>
+        <svg class="i mobile"><use href="#menu"/></svg>
+      </header>
+      <div class="splash">
+        <div>
+          <h1>Little fixes for<br><em>everyday</em> files.</h1>
+          <p>your files. your tab. no accounts.</p>
+        </div>
+        <svg class="art" viewBox="0 0 270 211" aria-hidden="true">
+          <ellipse cx="137" cy="193" rx="89" ry="9" fill="#241a33" opacity=".13"/>
+          <g stroke="#241a33" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M98 141q8 28-19 34m71-31q-6 27 25 32" fill="none" stroke-width="8"/>
+            <path d="M86 167q-3 11 5 18-23 10-44 2c-5-18 15-27 25-13Z" fill="#ee81ad"/>
+            <path d="M45 182q23 5 46-2l2 9q-24 8-48 1Z" fill="white"/>
+            <path d="M171 166q1 12-6 20 19 7 46-4c0-17-18-20-29-10Z" fill="#ee81ad"/>
+            <path d="M165 182q22 3 46-6l2 9q-25 11-48 5Z" fill="white"/>
+            <path d="M68 121Q34 143 30 93M198 107q43 20 36-29" fill="none" stroke-width="7"/>
+            <path d="M26 101q-18-8-16-19 1-6 9-3-6-15 1-17 5-1 9 13 1-19 8-17 5 1 1 21 6-10 12-5 4 5-6 12 0 18-18 15Z" fill="#fffdf8"/>
+            <path d="M222 79q-10-10-9-18 0-8 9-3-8-27 2-27 7 0 10 22 7-13 14-6 13 15-1 30-12 8-25 2Z" fill="#fffdf8"/>
+            <g transform="rotate(-8 132 103)">
+              <path d="M57 136V55q0-10 11-10h45l13 17h67q10 0 10 9v67q0 12-11 12H68q-11 0-11-14Z" fill="#ee9738"/>
+              <path d="m92 95 14-67 83 17-12 61Z" fill="white"/>
+              <path d="M119 44l33 7m-35 3 46 9" fill="none"/>
+              <path d="M57 141 46 84q-2-10 9-10h148q10 0 8 12l-8 54q-2 11-14 11H71q-12 0-14-10Z" fill="#ffda59"/>
+              <path d="M95 116q-10-6-14 2m86-1q8-8 14-1" stroke="#ff895a" stroke-width="6" fill="none"/>
+              <g fill="#241a33" stroke="none"><ellipse cx="108" cy="105" rx="5" ry="10"/><ellipse cx="147" cy="105" rx="5" ry="10"/></g>
+              <path d="M111 122q16 22 34 0" fill="none"/>
+            </g>
+            <path d="M63 14q1 15 15 17-14 1-15 17-2-16-15-17 13-2 15-17Z" fill="#b7a3fc" stroke-width="3"/>
+            <path d="M239 134q1 13 13 15-12 1-13 14-2-13-13-14 11-2 13-15Z" fill="#90daba" stroke-width="3"/>
+          </g>
+        </svg>
+      </div>
+      <div class="finder"><svg class="i"><use href="#search"/></svg>Find a tool or task…<svg class="i end"><use href="#next"/></svg></div>
+      <div class="pop-cards">
+        <div style="--tile:#d3c0f9">
+          <svg class="art" viewBox="0 0 80 80" aria-hidden="true">
+            <g transform="rotate(-12 40 40)" fill="#fff" stroke="#241a33" stroke-width="3">
+              <rect x="13" y="6" width="54" height="67" rx="3"/><path d="M20 14h40v42H20Z" fill="#ffcf67"/>
+              <circle cx="40" cy="31" r="9" fill="#ef8da5"/><path d="M25 56a15 13 0 0 1 30 0Z" fill="#ef8da5"/>
+              <path d="M27 64h25"/>
+            </g>
+          </svg>
+          <div><strong>Application photo</strong><p>Target 20–50 KB</p></div>
+        </div>
+        <div style="--tile:#ffa985">
+          <svg class="art" viewBox="0 0 80 80" aria-hidden="true">
+            <g stroke="#241a33" stroke-width="3" stroke-linejoin="round">
+              <path d="m7 17 39-8 12 52-40 8Z" fill="#ffe464"/><path d="m31 11 32 6 9 14-8 42-43-8Z" fill="white"/>
+              <path d="m63 17-2 12 11 2M34 35l23 4m-24 4 20 4" fill="none"/>
+              <circle cx="22" cy="56" r="13" fill="#afdfc7"/><path d="M15 56h14m-7-7v14"/>
+            </g>
+          </svg>
+          <div><strong>Merge PDFs</strong><p>Many files, one PDF</p></div>
+        </div>
+        <div style="--tile:#ace0ce">
+          <svg class="art" viewBox="0 0 80 80" aria-hidden="true">
+            <g transform="rotate(8 40 40)" fill="none" stroke="#241a33" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 25V9h16m30 0h16v16M9 55v16h16m30 0h16V55"/>
+              <path d="M19 61 34 18h11l16 43H49l-3-10H33l-3 10Zm17-19h7l-4-12Z" fill="#fffdf8" fill-rule="evenodd"/>
+              <path d="M5 41h70" stroke="#b02a5c" stroke-dasharray="5 6"/>
+            </g>
+          </svg>
+          <div><strong>Image to text</strong><p>OCR: English, Hindi or Gujarati</p></div>
+        </div>
+        <div style="--tile:#ffdf77">
+          <svg class="art" viewBox="0 0 80 80" aria-hidden="true">
+            <g transform="rotate(-8 40 40)" fill="#ee91af" stroke="#241a33" stroke-width="3" stroke-linejoin="round">
+              <path d="M12 31h56v38H12z"/><path d="M7 14h66v19H7Z" fill="white"/>
+              <path d="M35 14h11v26H35z" fill="#b8a4fb"/><path d="M35 21h6m0 7h5M35 34h6"/>
+              <path d="M35 40h11l4 14H31Z" fill="#d3c0f9"/><path d="M38 48h5"/>
+            </g>
+          </svg>
+          <div><strong>Create ZIP</strong><p>Pack files together</p></div>
+        </div>
+      </div>
+      <div class="row pop-drop">
+        <span>Drop files here</span>
+        <span class="action"><svg class="i"><use href="#folder"/></svg>Select files</span>
+        <span class="paste">Paste text</span>
+      </div>
+    </article>
+
+    <article class="page four kit" aria-label="04 Form kit">
+      <header>
+        <div class="brand"><svg class="i"><use href="#squares"/></svg>Estudely Tools</div>
+        <div class="finder"><svg class="i"><use href="#search"/></svg>Search all tools<kbd>/</kbd></div>
+        <span class="row"><svg class="i"><use href="#offline"/></svg>Offline copy</span>
+      </header>
+      <div class="kit-body">
+        <div class="row kit-tabs"><b>Applications</b><span>PDF</span><span>Images</span><span class="desktop">Text</span><span class="desktop">Files</span><span class="row end">All tools<svg class="i"><use href="#down"/></svg></span></div>
+        <h1>Exam application kit</h1>
+        <p>Prepare a photo and signature, then add certificates if needed.</p>
+        <div class="kit-box">
+          <div class="kit-steps">
+            <span class="row active"><i>1</i>Photo</span><span></span><span class="row"><i>2</i>Signature</span><span></span><span class="row"><i>3</i>PDF</span><span></span><span class="row"><i>4</i>ZIP</span>
+          </div>
+          <div class="kit-work">
+            <svg class="art" viewBox="0 0 180 206" aria-hidden="true">
+              <rect x="11" y="9" width="158" height="188" rx="8" fill="#dae7ff"/>
+              <path fill="#202e4e" d="M43 132C55 98 35 69 56 42c21-26 73-21 79 17 4 20-2 44 7 76l-52 28Z"/>
+              <path fill="#ba704e" d="M74 105h32v23l14 7-30 46-31-46 15-7Z"/>
+              <path fill="#94573f" d="M74 112q15 13 32-3v10q-17 16-32 5Z"/>
+              <path fill="#cd845e" d="M59 74q-10-6-8 7 1 9 10 10c9 35 47 41 58 0q9-1 10-10 2-12-8-7l-2-13q-26-3-39-19-5 14-18 19Z"/>
+              <path d="M69 73q7-4 13-1m16 0q7-3 13 1" fill="none" stroke="#272239" stroke-linecap="round" stroke-width="2.5"/>
+              <g fill="#28243a"><ellipse cx="76" cy="80" rx="2.2" ry="2.7"/><ellipse cx="104" cy="80" rx="2.2" ry="2.7"/></g>
+              <path d="M90 82l-3 10 5 1m-10 8q8 6 16 0" stroke="#7f3b32" stroke-width="2" stroke-linecap="round" fill="none"/>
+              <path fill="#2553c6" d="m69 129-31 13q-11 5-15 25l-5 30h144l-6-30q-3-19-15-25l-31-13-20 19Z"/>
+              <path d="M71 125 90 148l-14 12-14-29Zm38 0-19 23 14 12 14-29Z" fill="#f4f7fe"/>
+              <path d="M90 148v49" stroke="#122f80" stroke-width="2"/>
+              <path d="M10 65h160M10 136h160M60 8v190M120 8v190" stroke="white" stroke-dasharray="4 4" opacity=".6" fill="none"/>
+              <path d="M6 27V5h22m124 0h22v22M6 179v22h22m124 0h22v-22" fill="none" stroke="#234fc4" stroke-width="4" stroke-linecap="round"/>
+            </svg>
+            <div>
+              <div><h2>Application photo</h2><p>Check the size range on your form.</p></div>
+              <div class="row kit-settings">
+                <div>Target size<span class="row">20–50 KB<svg class="i"><use href="#down"/></svg></span></div>
+                <div>Format<span class="row">JPEG<svg class="i"><use href="#down"/></svg></span></div>
+              </div>
+              <div class="kit-drop">
+                <span class="action"><svg class="i"><use href="#plus"/></svg>Select files</span>
+                <p>Drop a photo or <span class="paste">paste an image</span></p>
+              </div>
+            </div>
+          </div>
+          <div class="row trust"><svg class="i"><use href="#shield"/></svg>your files. your tab. no accounts.</div>
+        </div>
+        <div class="row split"><h2>Individual tools</h2><span class="row" style="font-size:12px;color:var(--royal)">View all<svg class="i"><use href="#next"/></svg></span></div>
+        <div class="kit-shortcuts">
+          <div><svg class="i"><use href="#merge"/></svg><div><strong>Merge PDFs</strong><p>Join certificates in order</p></div></div>
+          <div><svg class="i"><use href="#ocr"/></svg><div><strong>Image to text · OCR</strong><p>English, Hindi or Gujarati</p></div></div>
+          <div><svg class="i"><use href="#zip"/></svg><div><strong>Create ZIP</strong><p>Save files together</p></div></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="page five paper index" aria-label="05 Index">
+      <header class="row">
+        <strong>$ ~/tools<i></i></strong>
+        <span class="end row"><svg class="i"><use href="#offline"/></svg>Offline copy</span>
+        <span class="desktop">About</span>
+        <svg class="i"><use href="#theme"/></svg>
+      </header>
+      <div class="index-title">
+        <h1>Estudely Tools</h1>
+        <p>your files. your tab. no accounts.</p>
+      </div>
+      <div class="finder"><svg class="i"><use href="#terminal"/></svg>Search all tools by task…<kbd>/</kbd></div>
+      <div class="index-grid">
+        <div class="index-list">
+          <h2>Quick reference</h2>
+          <div><small>01</small><strong>Application photo</strong><i class="leader"></i><span class="value">20–50 KB</span></div>
+          <div><small>02</small><strong>Merge PDFs</strong><i class="leader"></i><span class="value">2+ PDFs</span></div>
+          <div><small>03</small><strong>Image to text</strong><i class="leader"></i><span class="value">OCR</span></div>
+          <p>English, Hindi or Gujarati</p>
+          <div><small>04</small><strong>Create ZIP</strong><i class="leader"></i><span class="value">Archive</span></div>
+          <div><small>05</small><strong>Word counter</strong><i class="leader"></i><span class="value">Text</span></div>
+          <div class="desktop"><small>06</small><strong>Clean CSV</strong><i class="leader"></i><span class="value">Tables</span></div>
+        </div>
+        <div class="index-inbox">
+          <span class="caps">inbox/</span>
+          <svg class="art desktop" viewBox="0 0 120 84" aria-hidden="true">
+            <g fill="#faf8f3" stroke="#2b4c7e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <g transform="rotate(-15 52 41)">
+                <path d="M22 6h53l11 11v55H22z"/><path d="M75 6v11h11M31 21h28M31 29h41M31 36h34M31 43h41"/>
+              </g>
+              <g transform="rotate(10 65 36)">
+                <rect x="44" y="10" width="50" height="67" rx="2"/><path d="M51 17h36v32H51z" fill="#dae1e4"/>
+                <path d="M51 43 64 30l8 9 5-4 10 9v5H51Z" fill="#859db6"/>
+                <circle cx="77" cy="25" r="4" fill="#c2410c" stroke="none"/><path d="M53 58h32m-32 6h22"/>
+              </g>
+              <path d="M95 35V15c0-13 15-13 15 0v23c0 18-23 18-23 0V18c0-6 8-6 8 0v18" fill="none" stroke="#c2410c" stroke-width="2.8" transform="rotate(23 97 26)"/>
+            </g>
+          </svg>
+          <strong>Drop files here</strong>
+          <span class="action">Select files</span>
+          <span class="row paste"><svg class="i"><use href="#paste"/></svg>Paste text</span>
+        </div>
+      </div>
+      <h2>Browse by subject</h2>
+      <div class="index-cats">
+        <div>PDF<small>45</small></div><div>Images<small>18</small></div><div>Applications<small>09</small></div>
+        <div>Text<small>16</small></div><div>Files &amp; ZIP<small>13</small></div><div>All tools<svg class="i"><use href="#next"/></svg></div>
+      </div>
+      <footer class="row split"><span>Local processing only</span><span>estudely / tools</span></footer>
+    </article>
+
+    <article class="page six orbit" aria-label="06 Orbit">
+      <div class="orbit-sky" aria-hidden="true">
+        <svg class="art" viewBox="0 0 730 530">
+          <defs>
+            <pattern id="stars" width="183" height="151" patternUnits="userSpaceOnUse">
+              <g fill="#e2deff">
+                <circle cx="15" cy="64" r="1"/><circle cx="101" cy="17" r=".9" opacity=".5"/><circle cx="49" cy="21" r=".6"/>
+                <circle cx="70" cy="107" r=".65"/><circle cx="137" cy="47" r="1.25" opacity=".6"/><circle cx="36" cy="97" r=".9" opacity=".3"/>
+                <circle cx="102" cy="83" r=".8"/><circle cx="162" cy="122" r="1"/><circle cx="126" cy="136" r=".6"/>
+                <circle cx="155" cy="71" r=".65"/><circle cx="12" cy="130" r=".75"/><circle cx="82" cy="44" r=".45"/>
+              </g>
+            </pattern>
+            <linearGradient id="moon" x1=".2" x2=".9" y1="0" y2="1"><stop stop-color="#ffecbb"/><stop offset=".5" stop-color="#f49e9a"/><stop offset="1" stop-color="#9d528f"/></linearGradient>
+            <linearGradient id="saturn" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#86dff8"/><stop offset=".52" stop-color="#9483e6"/><stop offset="1" stop-color="#413780"/></linearGradient>
+          </defs>
+          <path d="M0 4h730v526H0Z" fill="url(#stars)"/>
+          <g fill="none" stroke="#b9a1f4" stroke-width="1" opacity=".32" transform="rotate(-15 360 248)">
+            <ellipse cx="360" cy="248" rx="435" ry="142"/><ellipse cx="360" cy="248" rx="450" ry="156" opacity=".52"/>
+            <ellipse cx="360" cy="248" rx="400" ry="210" transform="rotate(25 360 248)" opacity=".45"/>
+          </g>
+          <circle cx="622" cy="86" r="19" fill="url(#saturn)"/>
+          <path d="M603 86c-24 18 9 13 28 4s33-24 8-15" stroke="#c5b1ff" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <circle cx="92" cy="149" r="13" fill="url(#moon)"/>
+          <path d="M96 48q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Zm555 114q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM456 18l2 6 6 2-6 1-2 6-1-6-6-1 6-2Z" fill="#e5d4ff"/>
+        </svg>
+      </div>
+      <header class="row">
+        <div class="brand">
+          <svg class="i" viewBox="0 0 32 32"><ellipse transform="rotate(-36 16 16)" cx="16" cy="16" rx="17" ry="7.5"/><ellipse transform="rotate(36 16 16)" cx="16" cy="16" rx="17" ry="7.5"/><circle cx="16" cy="16" r="2" fill="currentColor"/></svg>
+          Estudely Tools
+        </div>
+        <span class="end row"><svg class="i"><use href="#offline"/></svg>Offline copy</span>
+        <span class="desktop">Privacy</span>
+      </header>
+      <div class="orbit-copy"><h1>What do you need?</h1><p>your files. your tab. no accounts.</p></div>
+      <div class="command">
+        <div class="finder"><svg class="i"><use href="#search"/></svg>Search every task…<kbd>⌘ K</kbd></div>
+        <div class="caps">Suggested tools</div>
+        <div class="row command-line selected"><svg class="i"><use href="#photo"/></svg>Application photo<small>Target 20–50 KB</small><svg class="i"><use href="#next"/></svg></div>
+        <div class="row command-line"><svg class="i"><use href="#merge"/></svg>Merge PDFs<small>Join two or more files</small><svg class="i"><use href="#right"/></svg></div>
+        <div class="row command-line"><svg class="i"><use href="#ocr"/></svg>Image to text · OCR<small>English, Hindi or Gujarati</small><svg class="i"><use href="#right"/></svg></div>
+        <div class="row command-line"><svg class="i"><use href="#zip"/></svg>Create ZIP<small>Bundle files</small><svg class="i"><use href="#right"/></svg></div>
+        <div class="row command-line"><svg class="i"><use href="#type"/></svg>Compare text<small>Find changed lines</small><svg class="i"><use href="#right"/></svg></div>
+        <div class="row command-foot split"><span class="desktop">↑ ↓ &nbsp;Navigate &nbsp; · &nbsp; ↵ &nbsp;Open</span><span class="row">Browse all tools<svg class="i"><use href="#next"/></svg></span></div>
+      </div>
+      <div class="orbit-drop">
+        <span>Drop files for suggestions</span>
+        <span class="action">Select files</span>
+        <span class="row paste"><svg class="i"><use href="#paste"/></svg>Paste</span>
+      </div>
+      <footer class="row"><svg class="i"><use href="#lock"/></svg>Everything runs on your device.</footer>
+    </article>
+
+    <article class="page seven swiss" aria-label="07 Swiss">
+      <header class="row">
+        <svg class="swiss-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M0 0h32v8H0zm0 12h21v8H0zm0 12h32v8H0Z" fill="currentColor"/><circle cx="28" cy="16" r="4" fill="#ff502e"/>
+        </svg>
+        <span>Directory</span>
+        <span class="end row">Offline copy<svg class="i"><use href="#offline"/></svg></span>
+        <span class="desktop">About</span><svg class="i mobile"><use href="#menu"/></svg>
+      </header>
+      <div class="swiss-poster">
+        <div class="swiss-title"><h1>Estudely<br>Tools<span>.</span></h1><p><span>your files.</span> <span>your tab.</span> <span>no accounts.</span></p></div>
+        <div class="swiss-drop">
+          <svg viewBox="0 0 80 80" aria-hidden="true"><path d="M40 0v70M6 36l34 34 34-34" stroke="currentColor" stroke-width="12" fill="none"/></svg>
+          <div><strong>Select files</strong><p>Drop here or paste text</p></div>
+        </div>
+      </div>
+      <div class="finder"><svg class="i"><use href="#search"/></svg>Search all tools<kbd>/</kbd></div>
+      <div class="row swiss-nav"><b>Essentials</b><span>PDF</span><span>Images</span><span class="desktop">Applications</span><span class="desktop">Text</span><span class="end row">All tools<svg class="i"><use href="#down"/></svg></span></div>
+      <div class="swiss-list">
+        <div><b>01</b><strong>Application photo</strong><p>Target 20–50 KB</p><svg class="i"><use href="#out"/></svg></div>
+        <div><b>02</b><strong>Merge PDFs</strong><p>Several files into one</p><svg class="i"><use href="#out"/></svg></div>
+        <div><b>03</b><strong>Image to text</strong><p>OCR · English, Hindi or Gujarati</p><svg class="i"><use href="#out"/></svg></div>
+        <div><b>04</b><strong>Create ZIP</strong><p>Package a set of files</p><svg class="i"><use href="#out"/></svg></div>
+        <div><b>05</b><strong>Word counter</strong><p>Words, characters and lines</p><svg class="i"><use href="#out"/></svg></div>
+      </div>
+      <footer class="row split"><span class="row"><i class="dot"></i>On-device processing</span><span>Estudely Tools</span></footer>
+    </article>
+
+    <article class="page eight summit" aria-label="08 Summit">
+      <div class="landscape">
+        <header class="row">
+          <div class="brand">
+            <svg viewBox="0 0 36 30" aria-hidden="true"><circle cx="25" cy="8" r="6" fill="#e6a847"/><path fill="#174e43" d="M0 27 13 4l9 16 5-8 9 15H23L13 12 4 27Z"/><path d="m8 27 6-10 6 10Z" fill="#4e8770"/></svg>
+            Estudely Tools
+          </div>
+          <span class="row end"><svg class="i"><use href="#offline"/></svg>Offline copy</span>
+          <span class="row desktop">All tools<svg class="i"><use href="#down"/></svg></span>
+          <svg class="i mobile"><use href="#menu"/></svg>
+        </header>
+        <h1>What’s on your list?</h1>
+        <div class="finder"><svg class="i"><use href="#search"/></svg>Find a task or tool…<svg class="i end"><use href="#next"/></svg></div>
+        <svg class="art" viewBox="0 0 760 230" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="lake" x2="0" y2="1"><stop stop-color="#f7dfa6"/><stop offset="1" stop-color="#73b5a6"/></linearGradient>
+            <g id="tree"><path d="m0 0-7 16h4l-9 15h6l-11 18h14v8h6v-8h14L6 31h6L3 16h4Z"/></g>
+            <g id="grove"><use href="#tree" transform="translate(5 20) scale(.65)"/><use href="#tree" x="28"/><use href="#tree" transform="translate(51 15) scale(.77)"/><use href="#tree" transform="translate(70 27) scale(.55)"/><use href="#tree" transform="translate(88 6) scale(.9)"/></g>
+          </defs>
+          <path d="M0 44q39-8 63 1 3-14 21-13 17 0 21 11 42-3 63 6H0Zm510 23q27-7 52-4 12-17 34 0 22-3 39 4Z" fill="#fffdf0" opacity=".88"/>
+          <g fill="none" stroke="#375b54" stroke-width="2.1" stroke-linecap="round">
+            <path d="M290 46q7-1 10 5 3-7 10-8m-35 18q5-1 8 3 1-4 7-5m22 10q4-2 7 3 1-5 6-5"/>
+          </g>
+          <path fill="#abc4ae" d="m0 99 81-23 53 19 96-42 49 31 13-5 83 45 66-27 18 3 77-32 55 21 41-10 128 54v51H0Z"/>
+          <path fill="#f1e9d3" d="m197 68 33-15 49 31-39-15-7 4-11-9-10 6Z"/>
+          <path fill="#789e8a" d="m0 60 93 28 60-4 110 40 45-3 46 22H0Zm760-37L660 64l-23-4-62 37-38-3-58 35-63 16h344Z"/>
+          <path fill="#528673" d="M0 83q65 26 147 21 39-1 77 21 43 22 126 29H0Zm760-16q-67 32-146 44t-147 41h293Z"/>
+          <path fill="url(#lake)" d="M0 140h760v90H0Z"/>
+          <path d="M369 145h54m-69 7h50m-18 8h47m-73 7h45m-20 12h28m-76 0h22m103-9h49m-254-14h50" stroke="#fff2c8" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+          <g fill="#306652">
+            <path d="M0 103q91 3 139 24t174 26l46 6H0Zm760 8q-98-2-159 13t-167 26h326Z"/>
+            <use href="#grove" transform="translate(0 41) scale(1.25)"/><use href="#grove" transform="translate(112 91) scale(.7)"/>
+            <use href="#grove" transform="translate(174 115) scale(.46)"/><use href="#grove" transform="translate(223 130) scale(.34)"/>
+            <use href="#grove" transform="translate(498 116) scale(.36)"/><use href="#grove" transform="translate(524 105) scale(.5)"/>
+            <use href="#grove" transform="translate(570 84) scale(.63)"/><use href="#grove" transform="translate(623 68) scale(.9)"/>
+            <use href="#grove" transform="translate(692 41) scale(1.45)"/>
+          </g>
+          <g fill="#174e43">
+            <path d="M0 111q60 5 124 31t158 39l39 11H0Zm760-10q-46 14-106 39t-148 33l-82 18h336Z"/>
+            <use href="#grove" transform="translate(-12 49) scale(1.6)"/><use href="#grove" transform="translate(96 100) scale(1.05)"/>
+            <use href="#grove" transform="translate(167 128) scale(.79)"/><use href="#grove" transform="translate(529 134) scale(.62)"/>
+            <use href="#grove" transform="translate(587 89) scale(1.18)"/><use href="#grove" transform="translate(653 46) scale(1.68)"/>
+            <path d="M0 189q150-23 315 4t445-15v60H0Z"/>
+          </g>
+        </svg>
+      </div>
+      <div class="summit-dock">
+        <div>
+          <svg class="art" viewBox="0 0 70 70" aria-hidden="true">
+            <circle cx="35" cy="35" r="35" fill="#e2efdf"/>
+            <g transform="rotate(-9 35 35)"><rect x="17" y="12" width="36" height="46" rx="3" fill="#fffdf4" stroke="#417862" stroke-width="2"/>
+              <path d="M22 17h26v30H22Z" fill="#b9d7bc"/><circle cx="35" cy="28" r="6.5" fill="#417862"/><path d="M24 47a11 10 0 0 1 22 0Z" fill="#417862"/></g>
+          </svg>
+          <strong>Application photo</strong><p>Target 20–50 KB</p>
+        </div>
+        <div>
+          <svg class="art" viewBox="0 0 70 70" aria-hidden="true">
+            <circle cx="35" cy="35" r="35" fill="#f8e5d8"/>
+            <rect x="14" y="18" width="29" height="37" rx="3" transform="rotate(-12 28 36)" fill="#e49a78" stroke="#a35436" stroke-width="1.8"/>
+            <g transform="rotate(10 41 34)" fill="none" stroke="#a35436" stroke-width="2" stroke-linecap="round">
+              <rect x="26" y="14" width="29" height="38" rx="3" fill="#fffdf4"/><path d="M32 24h16m-16 6h15m-15 6h10"/>
+            </g>
+          </svg>
+          <strong>Merge PDFs</strong><p>Combine in order</p>
+        </div>
+        <div>
+          <svg class="art" viewBox="0 0 70 70" aria-hidden="true">
+            <circle cx="35" cy="35" r="35" fill="#e2ecf0"/>
+            <path d="M16 26V16h10m18 0h10v10M16 44v10h10m18 0h10V44" stroke="#4b778f" stroke-width="3" fill="none" stroke-linecap="round"/>
+            <path d="M24 47 33 23h4l10 24h-5l-2-6H30l-2 6Zm8-10h6l-3-9Z" fill="#4b778f" fill-rule="evenodd"/>
+          </svg>
+          <strong>Image to text</strong><p>OCR: English, Hindi or Gujarati</p>
+        </div>
+        <div>
+          <svg class="art" viewBox="0 0 70 70" aria-hidden="true">
+            <circle cx="35" cy="35" r="35" fill="#f8eccf"/>
+            <g transform="rotate(6 35 35)" fill="#f3c774" stroke="#976523" stroke-width="2" stroke-linejoin="round">
+              <rect x="17" y="22" width="36" height="30" rx="3"/><rect x="14" y="17" width="42" height="11" rx="2" fill="#ffdf9c"/>
+              <path d="M30 18v18h10V18m-5 4h5m-10 6h5m-6 10h12v6H29Z" fill="#fffcde"/>
+            </g>
+          </svg>
+          <strong>Create ZIP</strong><p>Pack files together</p>
+        </div>
+      </div>
+      <div class="row summit-drop">
+        <div><strong>Drop your files here</strong><p>We’ll suggest a tool for the task.</p></div>
+        <span class="action"><svg class="i"><use href="#folder"/></svg>Select files</span>
+        <span class="paste">Paste text</span>
+      </div>
+      <footer class="row"><svg class="i"><use href="#shield"/></svg>your files. your tab. no accounts.</footer>
+    </article>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,16 @@
+.matte-model { border-top: 1px solid var(--hair); padding-top: 10px; }
+.matte-review { display: grid; gap: 12px; margin-top: 16px; }
+.matte-review p { margin: 0; }
+.matte-review .field-row { justify-content: space-between; align-items: center; }
+.matte-review + .preview {
+  width: fit-content; max-width: 100%; max-height: 60vh; overflow: auto;
+  border: 1px solid var(--hair); margin-inline: auto;
+  background: conic-gradient(var(--hair) 25%, var(--paper) 0 50%, var(--hair) 0 75%, var(--paper) 0) 0 0 / 20px 20px;
+}
+.matte-review + .preview:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.matte-review + .preview img { max-width: 100%; max-height: 60vh; border: 0; background: transparent; }
+.matte-review:not([data-zoom="fit"]) + .preview img { max-width: none; max-height: none; image-rendering: pixelated; }
+/* Neutral proof surfaces deliberately stay the same in both themes. */
+.matte-review[data-surface="light"] + .preview { background: #fff; }
+.matte-review:is([data-surface="dark"], [data-surface="mask"]) + .preview { background: #000; }
+.matte-review[data-surface="mask"] + .preview img { filter: brightness(0) invert(1); }

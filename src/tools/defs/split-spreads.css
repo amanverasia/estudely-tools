@@ -1,0 +1,16 @@
+.spread-tool { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; }
+.spread-tool input[type="range"] { min-height: 44px; margin: 0; width: 100%; accent-color: var(--blue); }
+.spread-nav:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-bottom: 12px; }
+.spread-nav .field { display: flex; align-items: center; }
+.spread-nav input { width: 6em; }
+.spread-preview { text-align: center; }
+.spread-preview p { color: var(--muted); }
+.spread-stage svg { display: block; width: 100%; height: auto; max-height: 56vh; }
+.spread-stage rect { fill: var(--rust); opacity: 0.45; }
+.spread-stage path {
+  stroke: var(--blue); stroke-width: 2; vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 1px var(--paper));
+}
+@media (max-width: 760px) {
+  .spread-tool { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}

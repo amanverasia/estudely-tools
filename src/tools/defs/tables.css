@@ -1,0 +1,53 @@
+.tables-tool, .table-controls, .table-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.tables-tool [hidden] { display: none; }
+.tables-tool p, .tables-tool .field { margin: 0; }
+.tables-tool .hint { font-size: 12px; color: var(--muted); }
+.tables-tool button:disabled { color: var(--muted); cursor: not-allowed; }
+.table-nav, .table-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.table-nav .field { display: flex; align-items: center; }
+.table-nav input { width: 6em; }
+.table-region {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
+}
+.table-controls button, .tables-tool .choice { justify-self: start; }
+.table-edges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.table-stage {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  justify-self: center;
+  outline: 1px solid var(--hair);
+  cursor: crosshair;
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.table-stage:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.table-stage img { display: block; width: auto; max-height: 64vh; }
+.table-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.table-shade { fill: var(--blue); fill-opacity: 0.35; fill-rule: evenodd; }
+.table-outline, .table-guides { vector-effect: non-scaling-stroke; fill: none; stroke: var(--blue); stroke-width: 3px; }
+.table-guides { stroke-width: 1.5px; stroke-dasharray: 5 3; }
+.table-scroll { overflow: auto; max-height: 48vh; border: 1px solid var(--hair); scroll-padding-top: 3em; }
+.table-scroll table { border-spacing: 0; width: 100%; }
+.table-scroll th { padding: 6px; text-align: left; font-weight: 500; background: var(--bg); white-space: nowrap; }
+.table-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.table-scroll tbody th { width: 1%; text-align: right; }
+.table-scroll td { padding: 3px; vertical-align: top; min-width: 10em; }
+.table-scroll textarea { display: block; resize: vertical; min-height: 2.5em; max-height: 12em; field-sizing: content; }
+.table-scroll textarea:focus-visible { outline-offset: 0; }
+@media (max-width: 1024px) {
+  .tables-tool input[type="number"], .tables-tool input[type="text"], .table-scroll textarea { min-height: 44px; font-size: 16px; }
+}
+@media (max-width: 760px) {
+  .table-region { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .table-jump { flex-basis: 100%; }
+}

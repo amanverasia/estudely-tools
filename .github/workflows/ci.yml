@@ -1,0 +1,102 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # Force a fresh run of the whole suite.
+
+permissions:
+  contents: read
+
+concurrency:
+  # A release-note push must not cancel a different commit's browser checks.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+# No deploy step and no Cloudflare secrets: this workflow only checks the code.
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      browsers: ${{ steps.plan.outputs.browsers }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for existing browser coverage
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: bash scripts/ci-browsers.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+
+  playwright:
+    needs: verify
+    if: needs.verify.outputs.browsers == 'run'
+    name: ${{ matrix.browser }} ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Chromium is faster. Split the longer Firefox and WebKit runs in two.
+        include:
+          - { browser: chromium, mobile: mobile-chrome, shard: '1/1' }
+          - { browser: firefox, mobile: '', shard: '1/2' }
+          - { browser: firefox, mobile: '', shard: '2/2' }
+          - { browser: webkit, mobile: mobile-safari, shard: '1/2' }
+          - { browser: webkit, mobile: mobile-safari, shard: '2/2' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      - run: npm run e2e -- --project ${{ matrix.browser }} ${{ matrix.mobile }} --shard=${{ matrix.shard }}
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-${{ matrix.browser }}-${{ strategy.job-index }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  # Keep one stable e2e check, including when a shard fails or the suite is reused.
+  e2e:
+    needs: [verify, playwright]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require verification and a known plan
+        run: |
+          test "${{ needs.verify.result }}" = success
+          case "${{ needs.verify.outputs.browsers }}" in
+            run) ;;
+            docs|reuse) test "${{ needs.playwright.result }}" = skipped ;;
+            *) exit 1 ;;
+          esac
+      # ci-browsers.sh checks this step's name AND result on the PR run.
+      - name: Playwright on ${{ needs.verify.outputs.tree }}
+        if: needs.verify.outputs.browsers == 'run'
+        run: test "${{ needs.playwright.result }}" = success

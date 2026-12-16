@@ -1,0 +1,53 @@
+.packet, .packet-list, .packet-review, .packet-requirements, .packet-actions {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.packet summary, .packet-requirements summary {
+  padding-block: 8px;
+  cursor: pointer;
+  color: var(--blue);
+  scroll-margin-block: 110px 80px;
+}
+.packet summary:focus-visible, .packet-requirements summary:focus-visible, .packet-review h3:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.packet .packet-slot, .packet-review .packet-slot {
+  gap: 10px;
+  border-top: 1px solid var(--hair);
+  padding-block: 12px 4px;
+  margin: 0;
+}
+.packet-slot > legend { color: var(--blue); font-weight: 500; padding-right: 8px; }
+.packet-slot details, .packet-slot summary, .packet-slot .choices, .packet-actions > * { min-width: 0; }
+.packet-slot summary span { color: var(--ink); }
+.packet-slot .packet-file .choices { display: grid; grid-template-columns: minmax(0, 1fr); }
+.packet-slot .packet-file fieldset { max-height: 19rem; overflow: auto; padding: 5px; }
+.packet-slot input:not([type=checkbox], [type=radio]), .packet-actions input:not([type=checkbox], [type=radio]) { width: 100%; min-width: 0; }
+.packet-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.packet-buttons button { max-width: 100%; color: var(--blue); }
+.packet-buttons button:disabled { color: var(--muted); cursor: default; }
+.packet .packet-buttons .choice { margin-right: auto; }
+.packet-review h3 { font-size: 17px; scroll-margin-block: 110px 80px; }
+.packet-report { margin-top: 20px; border-top: 1px solid var(--ink); }
+.packet-report h3 { margin-top: 14px; }
+.packet-report h4 { display: flex; align-items: baseline; margin: 8px 0; font-size: 14px; }
+.packet-report article { padding-block: 12px; border-top: 1px solid var(--hair); }
+.packet-check { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 6px 14px; padding-block: 6px; }
+.packet-check > *, .packet-report h4 bdi { min-width: 0; }
+.packet-check > :nth-child(2) { color: var(--muted); }
+.packet-verdict { color: var(--rust); margin-right: 10px; font-weight: 500; }
+.packet-verdict[data-verdict=Pass] { color: var(--blue); }
+.packet-verdict[data-verdict=Optional] { color: var(--muted); }
+.packet-actions { margin-top: 12px; }
+.packet-actions p { margin: 0; }
+.packet-actions :is(input, button) { scroll-margin-block: 110px 80px; }
+@media (max-width: 1024px) {
+  .packet summary, .packet-requirements summary, .packet-buttons button, .packet-actions input[type=text] { min-height: 44px; }
+}
+@media (max-width: 720px) {
+  .packet-check { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 8px; }
+  .packet-check + .packet-check { border-top: 1px dashed var(--hair); }
+}

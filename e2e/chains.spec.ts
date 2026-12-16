@@ -1,0 +1,166 @@
+import { readFileSync } from 'node:fs'
+import { loadImage } from '@napi-rs/canvas'
+import { expect, type Page, test } from '@playwright/test'
+import { cspViolations, downloadResults, expectInjectionBlocked, fx, LEAK_MARKER, openTool, pngSize, readPdfTexts,
+  readZip, run, runAndDownload, runButton, selectFiles, status, watchNetwork } from './helpers'
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const checks = new WeakMap<Page, () => Promise<void>>()
+test.beforeEach(async ({ page, baseURL }) => {
+  const net = watchNetwork(page)
+  const csp = await cspViolations(page)
+  checks.set(page, async () => {
+    for (const request of net.requests) {
+      expect(new URL(request.url).origin).toBe(new URL(baseURL!).origin)
+      expect(['GET', 'HEAD']).toContain(request.method)
+      expect(request.postData).toBeNull()
+      expect(JSON.stringify(request)).not.toContain(LEAK_MARKER)
+    }
+    await expectInjectionBlocked(net)
+    expect(net.pageUrls.join('\n')).not.toContain(LEAK_MARKER)
+    expect(csp.consoleProblems).toEqual([])
+    expect(csp.pageErrors).toEqual([])
+    expect(await csp.violations()).toEqual([])
+    expect(await page.evaluate(async () => [
+      ...Object.keys(localStorage).filter(k => k !== 'theme'), ...Object.keys(sessionStorage),
+      ...await caches.keys(), ...await navigator.serviceWorker.getRegistrations(),
+      ...(typeof indexedDB.databases === 'function' ? await indexedDB.databases() : []),
+    ])).toEqual([])
+  })
+  await openTool(page, 'chains')
+})
+test.afterEach(async ({ page }) => { await checks.get(page)?.() })
+
+test('chains: resize, strip metadata, convert, number and archive actual photos @mobile', async ({ page }) => {
+  await selectFiles(page, [fx(`${LEAK_MARKER}.png`), fx('landscape-orient6.jpg')])
+  await button(page, 'Edit Resize images').click()
+  const side = page.getByLabel('Longest side (px)')
+  await side.fill('0')
+  await expect(runButton(page)).toBeDisabled()
+  await side.fill('20')
+  await button(page, 'Move Convert images up').press('Enter')
+  await expect(runButton(page)).toBeDisabled()
+  await expect(page.locator('.utility-form')).toContainText('before converting')
+  await button(page, 'Move Convert images down').press('Enter')
+  await expect(side).toHaveValue('20')
+  await button(page, 'Edit Rename files').click()
+  await page.getByLabel('Start at', { exact: true }).fill('7')
+  await expect(runButton(page)).toBeEnabled()
+  const webp = await page.evaluate(() => document.createElement('canvas').toDataURL('image/webp').startsWith('data:image/webp'))
+  const zip = readZip((await runAndDownload(page)).path)
+  const ext = webp ? 'webp' : 'jpg'
+  expect(Object.keys(zip)).toEqual([`photo-007.${ext}`, `photo-008.${ext}`])
+  for (const value of Object.values(zip)) {
+    const bytes = Buffer.from(value)
+    const image = await loadImage(bytes)
+    expect(Math.max(image.width, image.height)).toBe(20)
+    expect(bytes.includes('Exif\0\0')).toBe(false)
+    if (webp) expect(bytes.subarray(8, 12).toString()).toBe('WEBP')
+    else expect(bytes.subarray(0, 2)).toEqual(Buffer.from([255, 216]))
+  }
+  if (!webp) await expect(page.locator('.results')).toContainText('Used JPEG')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('chains: straighten scans, review OCR and compress the corrected searchable PDF', async ({ page }) => {
+  test.setTimeout(180_000)
+  await button(page, 'Searchable scans').click()
+  await selectFiles(page, [fx(`${LEAK_MARKER}-scan.pdf`)])
+  await runButton(page).click()
+  const words = page.getByLabel('Recognised text, page 1')
+  await expect(words).toHaveValue(/4821/, { timeout: 120_000 })
+  await words.fill((await words.inputValue()).replace('4821', '5932'))
+  await button(page, 'Save with this text').click()
+  await expect(status(page)).toHaveAttribute('data-state', 'done', { timeout: 45_000 })
+  await expect(page.locator('section.results')).toContainText(/Compress PDF: Before \d+ bytes, after \d+ bytes/)
+  const pages = await readPdfTexts((await downloadResults(page)).path)
+  expect(pages).toHaveLength(2)
+  expect(pages[0]).toContain('5932')
+  expect(pages[1]).toMatch(/synthetic/i)
+})
+
+test('chains: PDF table review, deduplication and column choice produce a PNG @mobile', async ({ page }) => {
+  await button(page, 'PDF table to chart').click()
+  await selectFiles(page, [fx(`${LEAK_MARKER}-table.pdf`)])
+  await runButton(page).click()
+  const table = page.getByRole('dialog', { name: 'Select and review the table' })
+  await expect(table.getByLabel('Row 2, column 1')).toHaveValue('Pencils')
+  for (const [i, value] of [' Pencils ', '12', 'box'].entries())
+    await table.getByLabel(`Row 3, column ${i + 1}`).fill(value)
+  await table.getByRole('button', { name: 'Use these cells' }).click()
+  const chart = page.getByRole('dialog', { name: 'Check chart columns' })
+  await expect(chart).toContainText('2 data rows')
+  await expect(chart).toContainText("'=1+2")
+  const value = chart.getByLabel('Value column')
+  await value.fill('3')
+  await chart.getByRole('button', { name: 'Draw chart' }).click()
+  await expect(chart.getByRole('alert')).toContainText('numbers')
+  await value.fill('2')
+  await chart.getByRole('button', { name: 'Draw chart' }).click()
+  await expect(status(page)).toHaveAttribute('data-state', 'done')
+  const image = readFileSync((await downloadResults(page)).path)
+  expect(pngSize(image)).toEqual({ w: 1200, h: 800 })
+  await expect(page.locator('.results')).toContainText('2 values plotted')
+  await expect(page.locator('dialog.chain-review')).toHaveCount(0)
+})
+
+test('chains: extract, edit, unwrap and deduplicate; recipes round trip only allowed settings', async ({ page }) => {
+  await button(page, 'PDF to clean text').click()
+  await selectFiles(page, [fx(`${LEAK_MARKER}-duplicate.pdf`)])
+  await button(page, 'Edit Remove duplicate lines').click()
+  await page.getByLabel('Ignore case', { exact: true }).check()
+  await runButton(page).click()
+  const text = page.getByLabel('Edit the text for this run')
+  await expect(text).toHaveValue(/First chapter/)
+  await page.keyboard.press('Escape')
+  await expect(status(page)).toContainText('Cancelled')
+  await expect(page.locator('section.results, dialog.chain-review')).toHaveCount(0)
+  await runButton(page).click()
+  await text.fill(`${LEAK_MARKER} un-\nwrap\n\n${LEAK_MARKER} UNWRAP\n\nLast\nline`)
+  await page.getByRole('dialog').getByRole('button', { name: 'Continue' }).click()
+  await expect(status(page)).toHaveAttribute('data-state', 'done')
+  expect(readFileSync((await downloadResults(page)).path, 'utf8')).toBe(`${LEAK_MARKER} unwrap\n\nLast line`)
+
+  const [download] = await Promise.all([page.waitForEvent('download'), button(page, 'Export recipe').click()])
+  const recipe = readFileSync(await download.path(), 'utf8')
+  expect(recipe).not.toContain(LEAK_MARKER)
+  expect(recipe).not.toContain('First chapter')
+  expect(JSON.parse(recipe)).toEqual({ version: 1, steps: [
+    { kind: 'pdf-to-text', options: { markers: false, review: true } },
+    { kind: 'unwrap', options: { paragraphs: true, hyphens: true } },
+    { kind: 'unique-lines', options: { ignoreCase: true, trim: true } },
+  ] })
+  const picker = page.locator('input[aria-label="Recipe JSON"]')
+  const load = (json: string) => picker.setInputFiles({ name: `${LEAK_MARKER}.json`, mimeType: 'application/json', buffer: Buffer.from(json) })
+  await load(JSON.stringify({ ...JSON.parse(recipe), password: LEAK_MARKER }))
+  await expect(page.locator('.chains')).toContainText('Choose a version 1 recipe')
+  await expect(page.locator('.chains')).not.toContainText(LEAK_MARKER)
+  await expect(page.locator('section.results a.download')).toHaveCount(1)
+  await button(page, 'Start empty').click()
+  await expect(runButton(page)).toBeDisabled()
+  await load(recipe)
+  await expect(page.locator('.chains')).toContainText('Imported 3 steps')
+  await expect(runButton(page)).toBeEnabled()
+  await button(page, 'Edit Remove duplicate lines').click()
+  await expect(page.getByLabel('Ignore case', { exact: true })).toBeChecked()
+  await expect(page.locator('section.results, dialog.chain-review')).toHaveCount(0)
+})
+
+test('chains: reject incompatible counts and protected PDFs; require per-run agreement for signed sources', async ({ page }) => {
+  await button(page, 'PDF table to chart').click()
+  await selectFiles(page, [fx('signed-like.pdf'), fx('encrypted.pdf')])
+  await expect(runButton(page)).toBeDisabled()
+  await expect(page.locator('.utility-form')).toContainText('needs one PDF')
+  await button(page, 'Searchable scans').click()
+  await run(page)
+  await expect(status(page)).toContainText(/Step 1 of 3.*password-protected/)
+  await button(page, 'Clear').click()
+  await button(page, 'Searchable scans').click()
+  await selectFiles(page, [fx('signed-like.pdf')])
+  await runButton(page).click()
+  const dialog = page.getByRole('dialog', { name: 'Check before changing the PDF' })
+  await expect(dialog).toContainText('invalidate signatures')
+  await dialog.getByRole('button', { name: 'Cancel run' }).click()
+  await expect(status(page)).toContainText('Cancelled')
+  await expect(page.locator('section.results')).toHaveCount(0)
+})

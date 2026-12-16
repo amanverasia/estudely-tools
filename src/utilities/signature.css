@@ -1,0 +1,23 @@
+.signature-cleanup { display: contents; }
+.signature-adjustments { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
+.signature-adjustments .hint { flex-basis: 100%; }
+.signature-adjustments button { min-height: 44px; }
+.signature-strength {
+  display: grid; grid-template-columns: auto minmax(44px, 1fr) 4ch;
+  flex: 1 1 17rem; align-items: center; gap: 8px; min-width: 0;
+}
+.signature-strength input { margin: 0; min-width: 0; accent-color: var(--blue); }
+.signature-strength .num { text-align: end; }
+.signature-cleanup .preview { margin: 0; }
+.signature-cleanup canvas, .signature-cleanup + .preview-holder img {
+  width: min(100%, 420px); max-height: 44vh; object-fit: contain;
+  border: 1px solid var(--hair); background: white;
+}
+@media (min-width: 760px) {
+  .application-step:has(> .signature-cleanup) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+  }
+  .application-step:has(> .signature-cleanup) > :not(.preview-holder), .signature-adjustments {
+    grid-column: 1 / -1;
+  }
+}

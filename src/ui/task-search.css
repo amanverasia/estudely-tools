@@ -1,0 +1,9 @@
+.size-offer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 16px; padding: 10px 12px; margin-bottom: 8px;
+  background: var(--paper); border-left: 3px solid var(--blue); overflow-wrap: anywhere;
+}
+.size-offer strong { display: block; margin-bottom: 2px; }
+.size-offer .hint { color: var(--muted); font-size: 12px; }
+.size-offer .chip { min-height: 44px; max-width: 100%; }
+.size-controls { margin-block: 8px; align-items: center; }

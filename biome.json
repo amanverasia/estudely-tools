@@ -1,0 +1,19 @@
+{
+  "$schema": "https://biomejs.dev/schemas/latest/schema.json",
+  "files": { "includes": ["src/**/*.ts", "e2e/**/*.ts", "scripts/**/*.mjs", "*.ts", "*.mjs"], "ignoreUnknown": true },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "style": { "noNonNullAssertion": "off", "useTemplate": "off", "noParameterAssign": "off" },
+      "suspicious": {
+        "noExplicitAny": "warn", "noAssignInExpressions": "off", "noEmptyBlockStatements": "off",
+        "useIterableCallbackReturn": "off", "noControlCharactersInRegex": "off", "noTemplateCurlyInString": "off"
+      },
+      "correctness": { "usePlaywrightValidDescribeCallback": "off" },
+      "complexity": { "noForEach": "off" }
+    }
+  }
+}

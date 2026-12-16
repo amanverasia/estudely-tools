@@ -1,0 +1,20 @@
+.chains .workflow-steps .hint, .chains .workflow-steps p.workflow-summary { margin: 6px 0 0; }
+.chains .workflow-steps p.workflow-summary:empty { display: none; }
+.chains .workflow-settings:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.chains .workflow-settings .field { margin: 0; }
+.chains .workflow-settings input[type=number] { width: min(100%, 16em); }
+.chains .workflow-head .workflow-actions { justify-content: end; }
+.chain-review { width: min(94vw, 64rem); overflow-wrap: anywhere; }
+.chain-review > h2 { margin-bottom: 14px; }
+.chain-review img, .chain-review input { max-width: 100%; min-width: 0; }
+.chain-review img { height: auto; }
+.chain-review .table-scroll td { padding: 6px; }
+.chain-review .table-preview .field { margin: 0; }
+.chain-review .ocr-review-actions { z-index: 2; }
+.chain-review :is(button, input, textarea) { scroll-margin-block: 12px 84px; }
+.chain-review .hint { color: var(--muted); font-size: 12px; }
+@media (max-width: 720px) {
+  .chains .workflow-head .workflow-actions { justify-content: start; }
+  .chain-review { padding: 12px; }
+  .chain-review .ocr-review-actions { bottom: -12px; margin-bottom: -12px; }
+}

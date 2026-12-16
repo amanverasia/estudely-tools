@@ -1,0 +1,51 @@
+/* The reader uses the same find bar and excerpt markup. */
+.pdf-find-row, .pdf-search-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.pdf-find-row input {
+  flex: 1 1 9rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  background: var(--paper);
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+  padding: 6px 10px;
+}
+.pdf-find-row input::placeholder { color: var(--muted); opacity: 1; }
+.pdf-find-row button, .pdf-search-actions button, .pdf-search-actions .choice { min-height: 44px; }
+.pdf-find-row button:not(:disabled):hover, .pdf-search-actions button:not(:disabled):hover { border-color: var(--blue); }
+.pdf-find-status { color: var(--blue); margin: 6px 0 0; }
+.pdf-find-status:empty, .pdf-search-actions[hidden] { display: none; }
+.pdf-excerpt {
+  margin: 4px 0 0;
+  font: 1rem/1.45 var(--serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.pdf-excerpt mark { color: var(--paper); background: var(--blue); }
+.pdf-search .hint { color: var(--muted); }
+.pdf-search h2 { margin-top: 18px; font-size: 18px; }
+.pdf-search h3 { margin: 16px 0 6px; font-size: 16px; }
+.pdf-search-actions { gap: 6px 10px; margin-top: 6px; }
+.pdf-search-actions button:disabled { color: var(--muted); cursor: default; }
+.pdf-search ul { list-style: none; margin: 0; padding: 0; }
+.pdf-search li { padding: 6px 10px 12px; border-top: 1px solid var(--hair); background: var(--paper); }
+.pdf-search li .pdf-search-actions { margin: 0; }
+.pdf-search li button { margin-left: auto; }
+.pdf-search-preview:not(:empty) { margin-top: 10px; }
+.pdf-search-preview img {
+  display: block;
+  width: min(100%, 520px);
+  max-height: 75dvh;
+  object-fit: contain;
+  margin: auto;
+  border: 1px solid var(--hair);
+}
+@media (max-width: 1024px) {
+  .pdf-find-row input { font-size: 16px; }
+}

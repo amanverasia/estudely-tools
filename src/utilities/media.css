@@ -1,0 +1,10 @@
+.media-loading:empty, .media-loading + div:empty, .media-preview p:empty { display: none; }
+.media-preview { display: grid; gap: 12px; }
+.media-preview > * { min-width: 0; }
+.media-timeline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 10px; border-block: 1px solid var(--hair); }
+.media-timeline input[type=range] { flex: 1 1 12rem; min-width: 0; margin: 0; accent-color: var(--blue); }
+.media-timeline .num { min-width: 20ch; }
+.media-preview [role=alert] { color: var(--rust); }
+@media (max-width: 600px) {
+  .media-timeline input[type=range] { order: -1; flex-basis: 100%; }
+}

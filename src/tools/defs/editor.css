@@ -1,0 +1,122 @@
+.pdf-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.pdf-editor .editor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.pdf-editor .field { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.pdf-editor .field-row { align-items: start; }
+.pdf-editor .select-row, .pdf-editor p { margin: 0; }
+.pdf-editor .hint { color: var(--muted); font-size: 12px; }
+.pdf-editor textarea { resize: vertical; }
+.pdf-editor input[type="file"] { width: 100%; min-width: 0; }
+.pdf-editor button:disabled { color: var(--muted); cursor: not-allowed; }
+.pdf-editor button:not(:disabled):hover { border-color: var(--blue); color: var(--blue); }
+.pdf-editor .editor-actions { padding-block: 10px; border-block: 1px solid var(--hair); }
+.pdf-editor .editor-status { min-height: 1.45em; }
+.editor-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 16px;
+  align-items: start;
+}
+.editor-stage { min-width: 0; }
+.editor-stage svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--hair);
+  cursor: crosshair;
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.editor-stage[data-tool="select"] svg { cursor: default; }
+.editor-stage[data-tool="text"] svg { cursor: text; }
+.editor-stage svg:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.editor-stage svg text { white-space: pre; }
+.editor-selection { stroke: var(--blue); stroke-width: 1.5px; stroke-dasharray: 6 4; }
+.editor-handle { fill: var(--blue); stroke: #fff; stroke-width: 1.5px; }
+.editor-guide { stroke: var(--rust); stroke-width: 2px; filter: drop-shadow(0 0 1px #fff); }
+
+.editor-layers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+  background: var(--paper);
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+}
+.editor-layer-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
+.editor-layer-head h2 { font-size: 18px; }
+.editor-count { font-size: 12px; color: var(--blue); }
+.editor-layer-list {
+  position: relative;
+  list-style: none;
+  overflow: auto;
+  max-height: 12rem;
+  padding: 0;
+  margin: 0;
+  border-block: 1px solid var(--hair);
+}
+.editor-layer-list li {
+  position: relative;
+  cursor: pointer;
+  padding: 6px 6px 6px 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.editor-layer-list li::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 2px;
+}
+.editor-layer-list li[aria-selected="true"] {
+  background: color-mix(in srgb, var(--blue) 10%, var(--paper));
+  color: var(--blue);
+}
+.editor-layer-list li[aria-selected="true"]::before { background: var(--blue); border-color: var(--blue); }
+.editor-layer-list li[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 4px;
+  height: 8px;
+  transform: translateY(-60%) rotate(45deg);
+  border: solid var(--paper);
+  border-width: 0 2px 2px 0;
+}
+.editor-layer-list li:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.editor-order, .editor-nudge, .editor-align { display: grid; gap: 6px; }
+.editor-order { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.editor-order button { padding-inline: 2px; }
+.editor-nudge { grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: 16px; }
+.editor-align { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.editor-layers .label { margin-top: 4px; }
+
+@media (max-width: 1024px) {
+  .pdf-editor input[type="file"]::file-selector-button { min-height: 44px; }
+  .pdf-editor .editor-status { min-height: 2.9em; }
+  .pdf-editor textarea, .pdf-editor input[type="number"] { font-size: 16px; }
+  .editor-layer-list li { min-height: 44px; line-height: 32px; }
+}
+@media (max-width: 760px) {
+  .editor-workspace { grid-template-columns: minmax(0, 1fr); }
+}

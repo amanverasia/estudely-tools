@@ -1,0 +1,58 @@
+# Dependencies, generated app assets and build output
+node_modules/
+/dist/
+/public/pdfjs/
+/public/ocr/
+/public/third-party-notices.txt
+.vite/
+.cache/
+*.tsbuildinfo
+
+# Local configuration, credentials and hosting state
+.env*
+.dev.vars*
+.npmrc
+.mcp.json
+.claude/settings.local.json
+.wrangler/
+.cloudflare/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.tfstate*
+
+# Synthetic fixtures in tests/fixtures/ are source files.
+/e2e/fixtures/
+/e2e/fixtures-stress/
+/coverage/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+*.har
+*.log
+*.heapsnapshot
+
+# Keep local documents, operational notes and scratch work out of Git.
+/private/
+/local/
+/tmp/
+/docs/private/
+/docs/spec/
+/docs/superpowers/
+*.local.md
+.superpowers/
+.worktrees/
+
+# Editor and OS metadata
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

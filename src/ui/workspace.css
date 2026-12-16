@@ -1,0 +1,49 @@
+.workspace-bar, .workspace-actions, .workspace-files li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.workspace-bar {
+  width: var(--page-width);
+  margin: 12px auto;
+  color: var(--muted);
+}
+.workspace-bar[hidden] { display: none; }
+.workspace-bar button, .workspace-keep button { color: var(--blue); border-color: var(--blue); }
+.workspace-keep, .workspace-end { margin-top: 14px; border-top: 1px solid var(--hair); padding-top: 12px; }
+.workspace-keep p, .workspace-files small, .workspace-end span { color: var(--muted); font-size: 12px; }
+.workspace-keep p { margin: 6px 0 0; }
+.workspace-keep button:disabled, .workspace button:disabled { color: var(--muted); border-color: var(--hair); cursor: default; }
+.workspace {
+  width: min(94vw, 48rem);
+  max-height: 90dvh;
+  padding: clamp(12px, 3vw, 22px);
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.workspace::backdrop { background: color-mix(in srgb, var(--ink) 35%, transparent); }
+.workspace h2 { margin-right: auto; }
+.workspace :is(a, button, summary, input, pre):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.workspace-files { list-style: none; margin-block: 12px; padding: 4px; max-height: 38dvh; overflow: auto; }
+.workspace-files li { padding: 8px 0; border-block-start: 1px solid var(--hair); }
+.workspace-files .choice { flex: 1 1 16rem; gap: 10px; }
+.workspace-files small { display: block; }
+.workspace .num, .workspace-files bdi { font-weight: 500; }
+.workspace-end span { flex: 1 1 15rem; }
+.workspace-end button { border-color: var(--ink); }
+.workspace-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 12px; }
+.workspace-pair figure { min-width: 0; margin: 0; padding: 10px; background: var(--bg); }
+.workspace-pair figcaption { margin-block-end: 8px; color: var(--blue); }
+.workspace-pair canvas { display: block; max-width: 100%; max-height: 38dvh; height: auto; object-fit: contain; }
+.workspace-pair pre, .workspace-review p { font: inherit; white-space: pre-wrap; }
+.workspace-pair pre { max-height: 30dvh; overflow: auto; }
+@media (max-width: 1024px) {
+  .workspace :is(button, a, summary), .workspace-keep button, .workspace-bar button {
+    display: inline-flex; align-items: center; min-height: 44px; min-width: 44px;
+  }
+}

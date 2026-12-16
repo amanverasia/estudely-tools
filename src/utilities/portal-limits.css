@@ -1,0 +1,11 @@
+.portal-limits {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.portal-limits .field { margin: 0; }
+.portal-limits input[type=number] { width: 100%; min-width: 0; }
+.portal-limits .choice { max-width: 100%; }
+.portal-limits .choice > span, .portal-limits p { overflow-wrap: anywhere; }
+.portal-limits strong { color: var(--ink); font-weight: 500; }

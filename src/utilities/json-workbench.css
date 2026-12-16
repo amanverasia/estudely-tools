@@ -1,0 +1,19 @@
+.json-tree {
+  margin-block: 12px;
+  padding: 10px;
+  max-height: 52vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+}
+.json-tree summary { display: list-item; cursor: pointer; padding-block: 5px; }
+.json-tree:focus-visible, .json-tree :is(summary, pre):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.json-tree .json-children { padding-left: 1em; min-width: 12em; border-left: 1px solid var(--hair); }
+.json-tree .json-key { color: var(--blue); }
+.json-tree .json-leaf { padding-block: 5px; white-space: pre-wrap; }
+.json-tree pre { font: inherit; margin: 4px 0; max-height: 14em; overflow: auto; }
+.json-tree .json-pages { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 1024px) {
+  .json-tree summary { min-height: 44px; padding-block: 12px; }
+}

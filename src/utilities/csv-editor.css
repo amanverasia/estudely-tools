@@ -1,0 +1,48 @@
+.csv-grid, .csv-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.csv-info:empty, .csv-grid .csv-message:empty { display: none; }
+.csv-grid .csv-message { color: var(--rust); }
+.csv-blank { justify-self: start; }
+.csv-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.csv-tools button { min-height: 36px; }
+.csv-tools button:disabled { cursor: default; color: var(--muted); }
+.csv-tools input { width: 6em; }
+.csv-tools strong { color: var(--blue); }
+.csv-scroll {
+  overflow: auto;
+  max-height: 52vh;
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  scroll-padding: 4em 0 0 6em;
+}
+.csv-scroll table { width: 100%; border-spacing: 0; }
+.csv-scroll th, .csv-scroll td { padding: 2px; min-width: 11em; }
+.csv-scroll th { font-weight: 500; background: var(--bg); }
+.csv-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.csv-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 3em;
+  width: 1%;
+  padding-inline: 6px;
+  white-space: nowrap;
+  text-align: right;
+}
+.csv-scroll thead th:first-child { z-index: 2; }
+.csv-scroll textarea {
+  display: block;
+  min-height: 36px;
+  max-height: 10em;
+  padding: 6px;
+  scroll-margin-block: 4px;
+}
+.csv-scroll thead textarea { color: var(--blue); font-weight: 500; max-height: min(18vh, 6em); }
+.csv-scroll textarea[tabindex="0"] { border-color: var(--blue); }
+.csv-scroll textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; }
+@media (max-width: 1024px) {
+  .csv-tools button, .csv-scroll textarea { min-height: 44px; }
+  .csv-tools input, .csv-scroll textarea { font-size: 16px; }
+}

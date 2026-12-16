@@ -1,0 +1,21 @@
+.preset-controls { margin-block: 10px; overflow-wrap: anywhere; }
+.preset-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.preset-actions button { min-height: 44px; max-width: 100%; scroll-margin-block: 96px; }
+.preset-controls .hint, .preset-review .hint { color: var(--muted); font-size: 12px; margin: 6px 0; }
+.preset-controls .hint:empty, .preset-footer p:empty { margin: 0; }
+:is(.preset-controls, .preset-review) ol { margin: 4px 0; padding-inline-start: 24px; }
+:is(.preset-controls, .preset-review) summary { cursor: pointer; color: var(--blue); min-height: 44px; padding-block: 10px; }
+:is(.preset-controls, .preset-review) summary:focus-visible, .preset-review :is(p, h2):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.preset-review { width: min(94vw, 42rem); max-height: 90dvh; padding: 16px; background: var(--paper); color: var(--ink); border: 1px solid var(--hair); border-radius: 4px; overflow-wrap: anywhere; }
+.preset-review::backdrop { background: rgb(0 0 0 / 45%); }
+.preset-review li { border-top: 1px solid var(--hair); padding-block: 12px; }
+.preset-review li p { margin: 3px 0; }
+.preset-review .choice { min-height: 44px; min-width: 44px; }
+.preset-review details > .choice { display: flex; }
+.preset-review :is(input, summary, button) { max-width: 100%; scroll-margin-block: 12px 124px; }
+.preset-review input[type=number] { width: min(100%, 16em); min-height: 44px; }
+.preset-footer { position: sticky; bottom: -16px; margin-bottom: -16px; background: var(--paper); padding-block: 10px 16px; border-top: 1px solid var(--hair); }
+.preset-footer p { margin: 0 0 8px; }
+@media (max-height: 420px) {
+  .preset-footer { position: static; }
+}

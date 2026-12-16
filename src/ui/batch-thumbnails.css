@@ -1,0 +1,8 @@
+/* Five columns at the widest layout, at most four intersecting rows.
+   Leave room inside the scrollport for the keyboard focus outline. */
+.page-grid.batch-thumbnails {
+  max-height: min(420px, 55vh);
+  overflow: auto;
+  padding: 5px;
+  scroll-padding: 5px;
+}

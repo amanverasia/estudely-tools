@@ -1,0 +1,15 @@
+.inspection { margin-top: 12px; overflow-wrap: anywhere; }
+.inspection-bar, .inspection-title, .inspection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.inspection-bar .status-wrap { flex: 1 1 20rem; min-width: 0; }
+.inspection-bar .status { margin: 0; font-size: 12px; }
+.inspection :is(button, .chip) { min-height: 44px; min-width: 44px; scroll-margin-top: 90px; }
+.inspection button { padding-inline: 12px; color: var(--blue); }
+.inspection button:hover { border-color: var(--blue); }
+.inspection-report:not(:empty) { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 4px; background: var(--paper); }
+.inspection-finding { padding-block: 10px 14px; border-bottom: 1px solid var(--hair); }
+.inspection-finding:first-child { padding-top: 0; }
+.inspection-title h2 { font-size: 17px; }
+.inspection-title span, .inspection-finding ul, .inspection-limits { color: var(--muted); font-size: 12px; }
+.inspection-finding ul { list-style: none; margin: 6px 0 10px; padding: 0; }
+.inspection-report p { margin: 8px 0 0; }
+.inspection-report p:first-child { margin-top: 0; }

@@ -1,0 +1,17 @@
+.folder-pickers { align-items: stretch; }
+.folder-pickers .field { align-content: start; }
+.folder-pickers .camera { position: relative; margin: 0; justify-content: center; background: var(--paper); border-color: var(--blue); color: var(--blue); }
+.folder-pickers .camera:hover { text-decoration: underline; }
+.folder-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 16px; }
+.folder-review .field-row { align-items: center; }
+.folder-review .field + .field, .folder-review .folder-list { margin: 0; }
+.results .folder-list li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 12px; padding-block: 12px; }
+.folder-list .folder-path { display: grid; align-content: start; gap: 4px; }
+.folder-path bdi { white-space: pre-wrap; }
+.folder-path strong { color: var(--blue); }
+.folder-list dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.folder-list dt, .folder-list dd span { display: block; color: var(--muted); font-size: 12px; }
+.folder-list dd { margin: 0; }
+@media (min-width: 740px) {
+  .results .folder-list li { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}

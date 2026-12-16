@@ -1,0 +1,37 @@
+.drop-preview, .home-preview-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.drop-preview > div { flex: 1 1 7rem; min-width: 0; }
+.drop-preview button, .home-preview :is(button, a) {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--blue);
+}
+.drop-preview button:hover, .home-preview button:not([aria-disabled="true"]):hover { border-color: var(--blue); }
+.home-preview {
+  width: min(94vw, 40rem);
+  max-height: 90dvh;
+  padding: clamp(12px, 3vw, 22px);
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.home-preview::backdrop { background: color-mix(in srgb, var(--ink) 35%, transparent); }
+.home-preview h2 { margin-right: auto; }
+.home-preview h3 { margin: 14px 0 6px; }
+.home-preview .num { color: var(--muted); }
+.home-preview-meta { margin: 4px 0 10px; }
+.home-preview-meta bdi:first-child { font-weight: 500; }
+.home-preview-row[hidden] { display: none; }
+.home-preview button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.home-preview-view:not(:empty) { margin-top: 10px; background: var(--bg); padding: 10px; }
+.home-preview-view canvas { display: block; max-width: 100%; height: auto; max-height: 38dvh; object-fit: contain; margin: 0 auto 8px; }
+.home-preview-view pre { font: inherit; white-space: pre-wrap; max-height: 30dvh; overflow: auto; margin: 8px 0 0; }
+.home-preview-view pre:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

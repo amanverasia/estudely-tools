@@ -1,0 +1,12 @@
+.education-choices .choice { min-width: 44px; }
+.education-date { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.education-date button { justify-self: start; }
+.education-report { margin-top: 16px; }
+.education-report h3 { margin-bottom: 8px; }
+.education-line {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px;
+  padding-block: 8px; border-top: 1px solid var(--hair);
+}
+.education-line strong { color: var(--blue); }
+.education-line .problem { color: var(--rust); }
+.education-line p { flex-basis: 100%; margin: 0; }
