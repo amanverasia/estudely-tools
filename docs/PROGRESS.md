@@ -14,10 +14,11 @@ Use the [device checklist](DEVICE-TEST.md) to test native Safari, iPhone and iPa
 
 ## Change log
 
-- 2026-12-16 — Addressed audit reports #1–#50 locally:
+- 2026-12-16 — Protected `main` with required PRs and `verify` and `e2e` checks. Added a PR template, one shared build for browser jobs and [separate deployment and publishing steps](RELEASE.md) with live verification.
+- 2026-12-16 — [Audit fixes in `fc1c47f`](https://github.com/amanverasia/estudely-tools/commit/fc1c47f26249df653f004f8730a01cde083511dc) cover reports #1–#50:
   - Protected drafts and downloads on Back, Forward and failed file replacements. Fixed text handoffs, retry after a failed worker load, keyboard focus and external drops. File and page moves now reuse existing rows.
   - Fixed PDF blank detection, layout, booklet backs, page-local edits, choice values and widget visibility. Copies omit file attachments and prune unused images when their use can be determined. [Fidelity limits](TOOLS.md#documents-and-fidelity) still apply.
-  - Hardened [offline updates](features/offline.md) against incomplete assets, stale headers, eviction and storage errors. Added cleanup retries and release checks. Removed two unused PDF.js scripting assets (475,337 bytes).
+  - **Offline copies.** [Updates](features/offline.md) reject incomplete assets, apply changed headers and keep the active copy until replacement succeeds. Cleanup can be retried without downloading the selection again. Denied storage no longer blocks online tools. Removed two unused PDF.js scripting assets (475,337 bytes). See the [worker tests](../src/offline-worker.test.ts) and [inventory checks](../src/manifest.test.ts).
   - Preserved numeric text in CSV conversion and sorting, rejected ambiguous records and invalid UTF-8, and fixed chart selection and statistics. Corrected Unicode page ranges, long download names, audio admission, signature contrast, print placement and screenshot previews.
   - Checked image counts before reading batches, reused JPEG work and bounded PDF previews before export. Added regressions for the password handoff and made the standalone stress command generate both fixture sets.
 - 2026-12-16 — Updated the [development guide](../AGENTS.md) with public repository conventions, local file handling and verification steps by change type.

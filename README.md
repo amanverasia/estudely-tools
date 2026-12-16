@@ -94,7 +94,9 @@ Notes:
 
 Use [GitHub Issues](https://github.com/amanverasia/estudely-tools/issues) for bugs and feature requests. Include the tool, browser, steps to reproduce and expected result. Use synthetic examples only. Leave personal files, passwords, network captures and unedited logs out of reports.
 
-Changes should keep file processing in the tab. See [the development guide](AGENTS.md) and [how to add a tool](docs/ARCHITECTURE.md#how-to-add-a-tool). CI checks builds and tests; releases are separate.
+Start a branch from `main` and open a [pull request](.github/pull_request_template.md). Include one `Fixes #123` line per completed issue. GitHub closes those issues when the PR merges. `main` requires the `verify` and `e2e` checks. A green merge prepares a build for [separately approved deployment and release](docs/RELEASE.md).
+
+Changes should keep file processing in the tab. See [the development guide](AGENTS.md) and [how to add a tool](docs/ARCHITECTURE.md#how-to-add-a-tool).
 
 ## Documentation
 

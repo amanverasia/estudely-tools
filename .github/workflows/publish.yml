@@ -1,0 +1,55 @@
+name: Publish release
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_run:
+        description: Successful Deploy run ID for the current main commit
+        required: true
+        type: string
+      tag:
+        description: New public version (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: tools-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'amanverasia/estudely-tools' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the approved deployment and live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.deploy_run }}
+        run: |
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          bash scripts/release-source.sh deploy
+          cp "$RUNNER_TEMP/candidate/dist-manifest.json" dist-manifest.json
+          bash scripts/check-live.sh
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Create a new tag and publish the verified manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Creating a ref fails if the tag already exists. Never move a tag.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --silent \
+            -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          gh release create "$TAG" dist-manifest.json --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "Estudely Tools $TAG"

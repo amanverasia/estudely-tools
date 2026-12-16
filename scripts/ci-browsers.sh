@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Run after checkout, before installing dependencies. Only a positive match
+# Run after verify generates the manifest. Only a positive match
 # can reuse a PR run; missing history or unavailable Actions metadata is a miss.
 set -euo pipefail
 
 tree=$(git rev-parse 'HEAD^{tree}')
+manifest=$(sha256sum dist-manifest.json | cut -d' ' -f1)
 echo "tree=$tree" >> "$GITHUB_OUTPUT"
+echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
 
 tested_merge() {
   local head run
@@ -13,12 +15,12 @@ tested_merge() {
   head=$(git rev-parse -q --verify HEAD^2) || return 1
 
   # A PR tests GitHub's temporary merge, not necessarily the branch tip.
-  # Match its actual checkout, including tests, lockfile and workflow.
+  # Match both the checkout (tests, lockfile and workflow) and the built site.
   run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&per_page=1" |
     jq -er --arg repo "$GITHUB_REPOSITORY" '.workflow_runs[0] |
       select(.head_repository.full_name == $repo and .conclusion == "success") | .id') || return 1
   gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" |
-    jq -e --arg step "Playwright on $tree" 'any(.jobs[];
+    jq -e --arg step "Playwright on $tree / $manifest" 'any(.jobs[];
       .name == "e2e" and .conclusion == "success" and
       any(.steps[]; .name == $step and .conclusion == "success"))' > /dev/null || return 1
   echo "Reusing browser checks: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
